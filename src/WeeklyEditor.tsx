@@ -11,6 +11,7 @@ import type { StudyNode } from './planning'
 import { dayOfWeek, reorderDay, restoreOriginalRoutine, reviseMission, reviseStudy, studyRuleFor, studySeriesId } from './weeklyTemplate'
 import type { StudyRule } from './weeklyTemplate'
 import Modal from './Modal'
+import { displayMission, isScheduledWalk, isSleepCheckbox } from './lifestyle'
 
 type Update = (transform: (state: State) => State) => void
 type Target = { itemId: string; date: string }
@@ -90,7 +91,7 @@ export default function WeeklyEditor({ state, today, calendarWeek, target, clear
   const routine = state.routine ?? freshRoutine()
   const copy = weekMode ? undefined : routine.templates.find(item => item.id === saved)
   const plan = (copy?.missions ?? templateFor(state, selectedDate,
-    weekMode ? missionsFor(state, selectedWeek) : undefined, weekMode)).filter(mission => !retiredMission(mission))
+    weekMode ? missionsFor(state, selectedWeek) : undefined, weekMode)).filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission)).map(displayMission)
   const flexible = (weekMode && locked ? templateFor(state, scopeStart, missionsFor(state, selectedWeek)) : plan)
     .filter(mission => mission.frequency === 'weekly')
   const blocks = copy ? [] : studyBlocks(state, weekMode ? selectedWeek : preview, weekMode)
@@ -105,14 +106,14 @@ export default function WeeklyEditor({ state, today, calendarWeek, target, clear
   function close() { setDraft(null); clear() }
 
   function saveDraft(next: Draft, effect: Effect) {
-    if (next.mission && retiredMission(next.mission)) {
-      notify('Esa misión genérica fue retirada.')
+    if (next.mission && (retiredMission(next.mission) || isSleepCheckbox(next.mission))) {
+      notify(next.mission && isSleepCheckbox(next.mission) ? 'El sueño se registra con las horas reales en Mi semana.' : 'Esa misión genérica fue retirada.')
       return
     }
     update(previous => {
       const source = previous.routine ?? freshRoutine()
       if (next.mission) {
-        const mission = next.mission
+        const mission = displayMission(next.mission)
         if (copy) {
           const items = next.removing ? copy.missions.filter(item => item.id !== mission.id) : saveItem(copy.missions, mission)
           return { ...previous, routine: { ...source, templates: saveItem(source.templates, { ...copy, missions: items }) } }
@@ -289,8 +290,8 @@ function ActivityEditor({ draft, today, weekday, savedCopy, weekMode, close, onS
                 description: activity.description, time: activity.time ?? '', minutes: activity.minutes ?? 45, optional: activity.optional ?? false })
             } else {
               setStudy(undefined)
-              setMission({ ...mission!, title: activity.title, description: activity.description,
-                category: value as Category, frequency: value === 'habit' ? 'daily' : value === 'relationship' ? 'weekly' : mission!.frequency })
+              setMission(displayMission({ ...mission!, title: activity.title, description: activity.description,
+                category: value as Category, frequency: value === 'habit' ? 'daily' : value === 'relationship' ? 'weekly' : mission!.frequency }))
             }
           }}>
             {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -305,7 +306,7 @@ function ActivityEditor({ draft, today, weekday, savedCopy, weekMode, close, onS
             else setMission({ ...mission!, minutes: Number(event.target.value) })
           }} /></label>
         </div>
-        <label className="mission-option"><input type="checkbox" checked={activity.optional ?? false} onChange={event => {
+        <label className="mission-option"><input type="checkbox" disabled={!study && mission?.category === 'leisure'} checked={activity.optional ?? false} onChange={event => {
           if (study) setStudy({ ...study, optional: event.target.checked })
           else setMission({ ...mission!, optional: event.target.checked })
         }} /> Actividad opcional</label>
@@ -318,7 +319,7 @@ function ActivityEditor({ draft, today, weekday, savedCopy, weekMode, close, onS
                 weekdays: mission.weekdays?.length ? mission.weekdays : [weekday] })}>
               <option value="scheduled">Días seleccionados</option><option value="daily">Diaria</option><option value="weekly">Flexible en la semana</option>
             </select></label>
-            <label>XP total<input type="number" required min="0" max="10000" value={mission.xp} onChange={event =>
+            <label>XP total<input disabled={mission.category === 'leisure' || isScheduledWalk(mission)} type="number" required min="0" max="10000" value={mission.xp} onChange={event =>
               setMission({ ...mission, xp: Number(event.target.value) })} /></label>
           </div>
           {mission.frequency === 'scheduled' && <fieldset><legend>Días de la semana</legend><div className="weekday-options">

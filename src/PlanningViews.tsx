@@ -158,7 +158,7 @@ function TaskDetails({ task, target, state, update, save, edit, close }: {
     {!task.archived && <div className="actions">
       {!done && <button className="button primary" disabled={!task.stages.every(stage => checked.includes(stage.id))} onClick={() => update(previous => completeItem(previous, {
         system: 'task', itemId: task.id, occurrence, title: task.title, date: slot.date, time: slot.time,
-        category: task.category, xp: task.xp, minutes: 0,
+        category: task.category, xp: task.category === 'leisure' ? 0 : task.xp, minutes: 0,
       }))}><Check size={16} /> Completar tarea</button>}
       {!done && <button className="button secondary" onClick={() => setReschedule(value => !value)}>Reprogramar</button>}
       <button className="button secondary" onClick={edit}><Pencil size={16} /> Editar tarea</button>

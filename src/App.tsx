@@ -9,6 +9,9 @@ import {
   parseDate, retiredMission, stageXp, templateFor, toggleStage, weekdays, weekKey, weekLabel,
 } from './domain'
 import type { Activity, Mission, State } from './domain'
+import SleepPanel from './SleepPanel'
+import { activityTypes, defaultSleep, isDailyMovement, isRecovery, isScheduledWalk } from './lifestyle'
+import type { MovementType } from './lifestyle'
 import Modal from './Modal'
 import CloudBackups from './CloudBackups'
 import { localRepository, readBackup } from './repository'
@@ -32,7 +35,7 @@ const tabs = [
 
 type Page = typeof tabs[number]['key'] | 'editor'
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
-const categoryIcons = { movement: Dumbbell, focus: Target, wellness: Sparkles, habit: Check, relationship: Sparkles, errands: ListTodo }
+const categoryIcons = { movement: Dumbbell, focus: Target, wellness: Sparkles, habit: Check, relationship: Sparkles, errands: ListTodo, leisure: Sparkles }
 const emptyState: State = { version: 1, weeks: {}, activity: [] }
 const levelSize = 250
 
@@ -137,6 +140,12 @@ export default function App() {
   }
 
   function openCalendarEntry(entry: CalendarEntry) {
+    if (entry.system === 'routine' && isScheduledWalk({ id: entry.itemId, title: entry.title })) {
+      selectWeek(weekKey(parseDate(entry.date)))
+      setChosenDay(entry.date)
+      location.hash = 'weekly'
+      return
+    }
     if (entry.system === 'routine') {
       setEditorTarget({ itemId: entry.itemId, date: entry.date })
       location.hash = 'editor'
@@ -212,7 +221,7 @@ export default function App() {
   const routine = state.routine ?? freshRoutine()
   const weeklyMissions = datedMissions(state, week, true, day)
   const dayMissions = datedMissions(state, day)
-  const countedToday = todayMissions.filter(mission => !mission.optional)
+  const countedToday = todayMissions.filter(mission => !mission.optional && mission.category !== 'leisure' && !isScheduledWalk(mission))
   const completedToday = countedToday.filter(mission => mission.stages.every(stage =>
     state.activity.some(entry => isOccurrence(entry, mission, currentWeek, today) && entry.stageId === stage.id)))
   const todaysHabits = todayMissions.filter(mission => mission.category === 'habit')
@@ -249,11 +258,37 @@ export default function App() {
   const nextWeek = weekKey(addDays(parseDate(week), 7))
 
   function renderMissions(missions: Mission[], key: string, period: string, showHabitProgress = false) {
-    return missions.length ? <div className="mission-list">{missions.map(mission => (
-      <MissionCard key={mission.id + period} mission={mission} habitDays={showHabitProgress ? (habitProgress.get(mission.id) ?? 0) : undefined} activity={state!.activity.filter(entry =>
-        isOccurrence(entry, mission, key, period))}
+    return missions.length ? <div className="mission-list">{missions.map(mission => {
+      if (isScheduledWalk(mission)) return <article className="mission linked-activity" key={mission.id + period}>
+        <h3>{mission.title}</h3><p>{[mission.time, '25–30 min', 'Registra la caminata en MOVIMIENTO DIARIO'].filter(Boolean).join(' · ')}</p>
+      </article>
+      const movement = isDailyMovement(mission)
+      const countedWalk = movement && state!.activity.some(entry => entry.period === period &&
+        isScheduledWalk({ id: entry.missionId, title: entry.title }) && entry.xp > 0)
+      return <MissionCard key={mission.id + period} mission={mission} habitDays={showHabitProgress ? (habitProgress.get(mission.id) ?? 0) : undefined}
+        activity={state!.activity.filter(entry => isOccurrence(entry, mission, key, period))}
+        movementType={movement ? state!.movementTypes?.[period] ?? '' : undefined} countedWalk={countedWalk}
+        onMovementType={type => update(previous => ({ ...previous, movementTypes: { ...previous.movementTypes, [period]: type } }))}
         onToggle={(stage, index) => update(previous => toggleStage(previous, mission, stage, index, key, period))} />
-    ))}</div> : <Empty text="Todavía no hay misiones en este plan." action={<a className="button secondary" href="#editor">Editar semana <ArrowRight size={16} /></a>} />
+    })}</div> : <Empty text="Todavía no hay misiones en este plan." action={<a className="button secondary" href="#editor">Editar semana <ArrowRight size={16} /></a>} />
+  }
+
+  function sleepPanel(date: string) {
+    return <SleepPanel key={date} data={state?.sleep} day={date}
+      onSchedule={schedule => update(previous => ({ ...previous,
+        sleep: { schedule, logs: previous.sleep?.logs ?? {} },
+      }))}
+      onRecord={record => update(previous => ({ ...previous, sleep: {
+        schedule: previous.sleep?.schedule ?? defaultSleep,
+        logs: { ...previous.sleep?.logs, [date]: record },
+      } }))} />
+  }
+
+  function todayGroup(title: string, missions: Mission[]) {
+    return missions.length > 0 && <section>
+      <div className="section-heading"><h2>{title}</h2></div>
+      {renderMissions(missions, currentWeek, today)}
+    </section>
   }
 
   return (
@@ -293,16 +328,29 @@ export default function App() {
             <Stat icon={<Target size={20} />} tone="blue" label="MISIONES DE HOY" value={`${completedToday.length} / ${countedToday.length}`} detail="Misiones completadas" />
             <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
           </section>
-          <section aria-labelledby="today-title">
-            <div className="section-heading"><div><h2 id="today-title">Misiones de hoy</h2><p>Marca las etapas que completes.</p></div><a className="text-link" href="#editor">Editar semana <ArrowRight size={16} /></a></div>
-            {renderMissions(todayMissions.filter(mission => mission.category !== 'habit'), currentWeek, today)}
+          {todayGroup('Actividad física', todayMissions.filter(mission => mission.category === 'movement' && !isRecovery(mission))
+            .sort((first, second) => Number(isDailyMovement(second)) - Number(isDailyMovement(first))))}
+          {renderAgenda(todayAgenda.filter(entry => entry.system === 'academy' && entry.category !== 'driving'), 'Estudio y Academy')}
+          {renderAgenda(todayAgenda.filter(entry => entry.category === 'driving'), 'Conducción')}
+          <section><div className="section-heading"><h2>Responsabilidades personales</h2></div>
+            {todayMissions.some(mission => !isRecovery(mission) && !['movement', 'habit', 'leisure'].includes(mission.category)) &&
+              renderMissions(todayMissions.filter(mission => !isRecovery(mission) && !['movement', 'habit', 'leisure'].includes(mission.category)), currentWeek, today)}
+            {renderAgenda(todayAgenda.filter(entry => entry.system === 'task' && entry.category !== 'leisure'), 'Tareas con fecha')}
+            {todaysHabits.length > 0 && <details className="study-node template-extra">
+              <summary>Hábitos · {completedToday.filter(mission => mission.category === 'habit').length} de {todaysHabits.length} completados</summary>
+              {renderMissions(todaysHabits, currentWeek, today)}
+            </details>}
           </section>
-          {todaysHabits.length > 0 && <section aria-labelledby="today-habits">
-            <div className="section-heading"><div><h2 id="today-habits">Hábitos de hoy</h2>
-              <p>{completedToday.filter(mission => mission.category === 'habit').length} de {todaysHabits.length} completados</p></div></div>
-            {renderMissions(todaysHabits, currentWeek, today)}
-          </section>}
-          {renderAgenda(todayAgenda, 'Agenda de hoy')}
+          <section><div className="section-heading"><h2>Gaming &amp; Free Time</h2><a className="text-link" href="#editor">Planificar ocio</a></div>
+            {todayMissions.some(mission => mission.category === 'leisure')
+              ? renderMissions(todayMissions.filter(mission => mission.category === 'leisure'), currentWeek, today)
+              : !todayAgenda.some(entry => entry.category === 'leisure') && <p className="editor-note">Sin ocio programado. El tiempo libre es opcional.</p>}
+            {renderAgenda(todayAgenda.filter(entry => entry.system === 'task' && entry.category === 'leisure'), 'Ocio con fecha')}
+          </section>
+          <section><div className="section-heading"><h2>Sueño y recuperación</h2></div>
+            {sleepPanel(today)}
+            {todayMissions.some(isRecovery) && renderMissions(todayMissions.filter(isRecovery), currentWeek, today)}
+          </section>
         </>}
         {page === 'weekly' && <>
           <div className="page-heading editor-heading"><div><h1>Mi semana</h1><p>Consulta el plan y registra tu avance.</p></div>
@@ -319,7 +367,8 @@ export default function App() {
           </section>
           <section><div className="section-heading"><h2>Misiones del día · {dateLabel(parseDate(day), { weekday: 'long', day: 'numeric' })}</h2></div>
             {routine.dayLabels?.[weekDays.indexOf(day)] && <p className="schedule-label">{routine.dayLabels[weekDays.indexOf(day)]}</p>}
-            {renderMissions(dayMissions.filter(mission => mission.category !== 'habit'), week, day)}
+            {renderMissions(dayMissions.filter(mission => mission.category !== 'habit' && mission.category !== 'leisure')
+              .sort((first, second) => Number(isDailyMovement(second)) - Number(isDailyMovement(first))), week, day)}
           </section>
           {dayHabits.length > 0 && <section aria-labelledby="weekly-habits">
             <div className="section-heading"><div><h2 id="weekly-habits">Hábitos</h2>
@@ -327,7 +376,13 @@ export default function App() {
             <div className="progress-line"><progress aria-label="Hábitos completados esta semana" value={habitDone} max={habitTotal} /></div>
             {renderMissions(dayHabits, week, day, true)}
           </section>}
-          {renderAgenda(selectedAgenda, 'Agenda del día')}
+          {renderAgenda(selectedAgenda.filter(entry => entry.category !== 'leisure'), 'Agenda del día')}
+          {dayMissions.some(mission => mission.category === 'leisure') && <section>
+            <div className="section-heading"><h2>Gaming &amp; Free Time</h2></div>
+            {renderMissions(dayMissions.filter(mission => mission.category === 'leisure'), week, day)}
+          </section>}
+          {renderAgenda(selectedAgenda.filter(entry => entry.category === 'leisure'), 'Ocio con fecha')}
+          <section><div className="section-heading"><h2>Sueño y recuperación</h2></div>{sleepPanel(day)}</section>
           {pendingStudy.length > 0 && <details className="study-node"><summary>Sesiones de Academy sin fecha</summary>
             <div className="mission-list">{pendingStudy.map(node => <button className="calendar-entry source-academy" key={node.id}
               onClick={() => openCalendarEntry({
@@ -426,10 +481,13 @@ function Stat({ icon, tone, label, value, detail }: { icon: ReactNode; tone: str
   return <div className="stat"><span className={`stat-icon ${tone}`}>{icon}</span><div><span className="stat-label">{label}</span><strong>{value}</strong><small>{detail}</small></div></div>
 }
 
-function MissionCard({ mission, activity, onToggle, habitDays }: {
+function MissionCard({ mission, activity, onToggle, habitDays, movementType, onMovementType, countedWalk }: {
   mission: Mission
   activity: Activity[]
   habitDays?: number
+  movementType?: MovementType | ''
+  onMovementType: (type: MovementType) => void
+  countedWalk?: boolean
   onToggle: (stage: Mission['stages'][number], index: number) => void
 }) {
   const completed = new Map(activity.map(entry => [entry.stageId, entry]))
@@ -443,15 +501,21 @@ function MissionCard({ mission, activity, onToggle, habitDays }: {
         {mission.frequency === 'scheduled' && <p className="schedule-label">{scheduleLabel(mission)} · XP al completar todas las etapas</p>}
         {habitDays !== undefined && <p className="schedule-label">{habitDays} de 7 días esta semana</p>}
       </div>
-      <span className="xp"><Zap size={13} /> {mission.xp} XP</span>
+      {mission.category !== 'leisure' && <span className="xp"><Zap size={13} /> {countedWalk ? 'XP ya registrado' : mission.xp + ' XP'}</span>}
     </div>
+    {movementType !== undefined && <label className="activity-type">Tipo de actividad
+      <select value={movementType} onChange={event => onMovementType(event.target.value as MovementType)}>
+        <option value="" disabled>Elegir actividad</option>
+        {Object.entries(activityTypes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>}
     <div className="progress-line"><progress aria-label={`Etapas de ${mission.title}`} value={count} max={mission.stages.length} /><span>{count}/{mission.stages.length}</span></div>
     <div className="stages">
       {mission.stages.map((stage, index) => <label className="stage" key={stage.id}>
         <input type="checkbox" checked={completed.has(stage.id)}
           disabled={completed.has(stage.id) && (mission.category === 'habit' || completed.get(stage.id)?.category === 'habit')}
           onChange={() => onToggle(stage, index)} />
-        <span>{stage.label}</span>{mission.frequency !== 'scheduled' && <small>+{completed.get(stage.id)?.xp ?? stageXp(mission, index)} XP</small>}
+        <span>{stage.label}</span>{mission.frequency !== 'scheduled' && mission.category !== 'leisure' && !countedWalk && <small>+{completed.get(stage.id)?.xp ?? stageXp(mission, index)} XP</small>}
       </label>)}
     </div>
   </article>

@@ -1,8 +1,10 @@
 import type { PlanningRecord, Routine, StudyNode, Task } from './planning'
+import { displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
+import type { MovementType, SleepData } from './lifestyle'
 
 export type Frequency = 'daily' | 'weekly' | 'scheduled'
 export const weekdays = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const
-export type Category = 'movement' | 'focus' | 'wellness' | 'habit' | 'relationship' | 'errands'
+export type Category = 'movement' | 'focus' | 'wellness' | 'habit' | 'relationship' | 'errands' | 'leisure'
 export type Stage = { id: string; label: string }
 export type Mission = {
   id: string
@@ -42,6 +44,8 @@ export type State = {
   academy?: StudyNode[]
   records?: PlanningRecord[]
   content?: string[]
+  movementTypes?: Record<string, MovementType>
+  sleep?: SleepData
 }
 
 export const id = () => globalThis.crypto?.randomUUID?.() ??
@@ -94,10 +98,11 @@ export const categories: Record<Category, string> = {
   habit: 'Hábitos',
   relationship: 'Relaciones',
   errands: 'Asuntos personales',
+  leisure: 'Gaming & Free Time',
 }
 
 const starter: Mission[] = [
-  { id: 'move', title: 'Activa el cuerpo', description: 'Dale energía a tu día con algo de movimiento.', frequency: 'daily', category: 'movement', xp: 60, stages: ['Calienta 5 minutos', 'Muévete 20 minutos', 'Estira para cerrar'].map((label, index) => ({ id: `move-${index}`, label })) },
+  { id: 'move', title: 'MOVIMIENTO DIARIO', description: 'Elige la actividad física que hiciste hoy.', frequency: 'daily', category: 'movement', xp: 60, stages: ['Calienta 5 minutos', 'Haz 20–30 minutos de actividad física', 'Estira para cerrar'].map((label, index) => ({ id: `move-${index}`, label })) },
   { id: 'weekly-review', title: 'Organiza tu semana', description: 'Elige tus prioridades y revisa cómo te fue.', frequency: 'weekly', category: 'focus', xp: 100, stages: [{ id: 'week-1', label: 'Define tres prioridades' }, { id: 'week-2', label: 'Revisa tus avances' }] },
 ]
 
@@ -106,16 +111,22 @@ export function retiredMission(mission: Pick<Mission, 'id' | 'title'>) {
   return ['focus', 'wind-down'].includes(mission.id) || ['modo enfoque', 'pausa para ti'].includes(title)
 }
 
+function activePlan(missions: Mission[]) {
+  const active = missions.filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission))
+  const movement = active.find(mission => mission.id === 'move') ?? active.find(isDailyMovement)
+  return active.filter(mission => !isDailyMovement(mission) || mission === movement).map(displayMission)
+}
+
 export function routineTemplate(state: State, week: string) {
   const revisions = state.routine?.revisions ?? {}
   const revision = Object.keys(revisions).filter(key => key <= week).sort().at(-1)
-  if (revision) return revisions[revision].filter(mission => !retiredMission(mission))
+  if (revision) return activePlan(revisions[revision])
   const latest = Object.keys(state.weeks).filter(key => key <= week).sort().at(-1)
-  return latest ? state.weeks[latest].filter(mission => !retiredMission(mission)) : starter
+  return latest ? activePlan(state.weeks[latest]) : starter
 }
 
 export function missionsFor(state: State, week: string) {
-  return (state.routine?.overrides[week] ?? state.weeks[week] ?? routineTemplate(state, week)).filter(mission => !retiredMission(mission))
+  return activePlan(state.routine?.overrides[week] ?? state.weeks[week] ?? routineTemplate(state, week))
 }
 
 export function templateFor(state: State, date: string, base = routineTemplate(state, weekKey(parseDate(date))), includeTemporary = true) {
@@ -127,7 +138,7 @@ export function templateFor(state: State, date: string, base = routineTemplate(s
     if (change.mission) missions.set(change.id, change.mission)
     else missions.delete(change.id)
   }
-  return [...missions.values()].filter(mission => !retiredMission(mission))
+  return activePlan([...missions.values()])
 }
 
 export function occurrenceKey(missionId: string, period: string) {
@@ -144,7 +155,7 @@ export function datedMissions(state: State, period: string, flexible = false, re
     const mission = saved[occurrenceKey(entry.missionId, period)] ?? base.find(item => item.id === entry.missionId && item.frequency === entry.frequency)
     if (mission && !retiredMission(mission)) candidates.set(mission.id, mission)
   }
-  const missions = [...candidates.values()]
+  const missions = activePlan([...candidates.values()])
   return flexible ? missions.filter(mission => mission.frequency === 'weekly')
     : orderedDay(state, missionsOnDate(missions, period), period)
 }
@@ -174,7 +185,7 @@ export function isOccurrence(entry: Activity, mission: Mission, week: string, pe
 }
 
 export function toggleStage(state: State, mission: Mission, stage: Stage, index: number, week: string, period: string): State {
-  if (retiredMission(mission)) return state
+  if (retiredMission(mission) || isSleepCheckbox(mission) || isScheduledWalk(mission)) return state
   const occurrence = state.activity.filter(entry => isOccurrence(entry, mission, week, period))
   const existing = occurrence.find(entry => entry.stageId === stage.id)
   if (existing && (mission.category === 'habit' || existing.category === 'habit')) return state
@@ -190,7 +201,9 @@ export function toggleStage(state: State, mission: Mission, stage: Stage, index:
   const instances = { ...routine.instances, [key]: routine.instances?.[key] ?? mission }
   const completesOccurrence = mission.stages.every(item =>
     item.id === stage.id || occurrence.some(entry => entry.stageId === item.id))
-  const xp = mission.frequency === 'scheduled'
+  const alreadyRewardedWalk = isDailyMovement(mission) && state.activity.some(entry =>
+    entry.period === period && isScheduledWalk({ id: entry.missionId, title: entry.title }) && entry.xp > 0)
+  const xp = mission.category === 'leisure' || alreadyRewardedWalk ? 0 : mission.frequency === 'scheduled'
     ? (completesOccurrence && !occurrence.some(entry => entry.xp > 0) ? mission.xp : 0)
     : stageXp(mission, index)
   return { ...state, routine: { ...routine, instances }, activity: [...state.activity, {

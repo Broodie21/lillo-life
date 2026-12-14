@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { addDays, dateKey, id, datedMissions, parseDate, isOccurrence } from './domain'
 import type { State } from './domain'
+import { isDailyMovement, isScheduledWalk } from './lifestyle'
 import { drivingProgramId, drivingTitle } from './curriculum'
 import { dayOfWeek, studyRuleFor, studySeriesId } from './weeklyTemplate'
 
@@ -8,7 +9,7 @@ const date = z.iso.date()
 const time = z.union([z.literal(''), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)])
 const text = z.string()
 const xp = z.number().int().min(0).max(10000)
-const category = z.enum(['movement', 'focus', 'wellness', 'habit', 'relationship', 'errands'])
+const category = z.enum(['movement', 'focus', 'wellness', 'habit', 'relationship', 'errands', 'leisure'])
 const frequency = z.enum(['daily', 'weekly', 'scheduled'])
 const stage = z.object({ id: text, label: text })
 const mission = z.object({
@@ -81,6 +82,11 @@ export const backupSchema = z.object({
   academy: z.array(studyNode).optional(),
   records: z.array(record).optional(),
   content: z.array(text).optional(),
+  movementTypes: z.record(date, z.enum(['walking', 'gym', 'cycling', 'mobility', 'other'])).optional(),
+  sleep: z.object({
+    schedule: z.object({ routine: time, sleep: time, wake: time }),
+    logs: z.record(date, z.object({ startedAt: z.iso.datetime(), wokeAt: z.iso.datetime() })),
+  }).optional(),
 })
 
 export type Routine = z.infer<typeof routine>
@@ -226,9 +232,13 @@ export function calendarEntries(state: State, week: string): CalendarEntry[] {
       entries.push({
         key: mission.id + day + Number(flexible), itemId: mission.id, title: mission.title, date: day, time: mission.time ?? '', minutes: mission.minutes,
         system: 'routine', category: mission.category,
-        done: mission.stages.every(stage => state.activity.some(entry =>
-          isOccurrence(entry, mission, week, day) && entry.stageId === stage.id)),
-        detail: flexible ? 'Flexible · cualquier día de esta semana' : mission.optional ? 'Opcional' : undefined,
+        done: isScheduledWalk(mission)
+          ? state.activity.some(entry => entry.period === day && isScheduledWalk({ id: entry.missionId, title: entry.title })) ||
+            missions.some(item => isDailyMovement(item) && item.stages.every(stage => state.activity.some(entry =>
+              isOccurrence(entry, item, week, day) && entry.stageId === stage.id)))
+          : mission.stages.every(stage => state.activity.some(entry =>
+            isOccurrence(entry, mission, week, day) && entry.stageId === stage.id)),
+        detail: flexible ? 'Flexible · cualquier día de esta semana' : isScheduledWalk(mission) ? 'Cuenta como movimiento diario' : mission.optional ? 'Opcional' : undefined,
       })
     }
   }
