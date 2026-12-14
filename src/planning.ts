@@ -48,16 +48,26 @@ const record = z.object({
 
 const routine = z.object({
   overrides: z.record(date, z.array(mission)),
+  original: z.array(mission).optional(),
+  dayLabels: z.array(z.string().max(55)).length(7).optional(),
   revisions: z.record(date, z.array(mission)),
   templates: z.array(z.object({ id: text, title: text, missions: z.array(mission) })),
   changes: z.array(z.object({ from: date, until: date.optional(), id: text, mission: mission.nullable() })).optional(),
   instances: z.record(text, mission).optional(),
-  orders: z.array(z.object({ from: date, day: z.number().int().min(0).max(6), ids: z.array(text) })).optional(),
+  orders: z.array(z.object({ from: date, until: date.optional(), day: z.number().int().min(0).max(6), ids: z.array(text) })).optional(),
   studyRules: z.array(z.object({ from: date, until: date.optional(), id: text, day: z.number().int().min(0).max(6),
     title: text, description: text, time, minutes: z.number().int().min(0).max(1440),
     optional: z.boolean(), removed: z.boolean().optional(),
   })).optional(),
 })
+
+export const routineImportSchema = z.object({
+  format: z.literal('lillo-weekly-routine-v1'),
+  missions: z.array(mission).min(1).max(200),
+  dayLabels: z.array(z.string().max(55)).length(7).optional(),
+  driving: z.array(studyNode).max(60).optional(),
+}).refine(value => new Set(value.missions.map(item => item.id)).size === value.missions.length &&
+  new Set((value.driving ?? []).map(item => item.id)).size === (value.driving ?? []).length)
 
 export const backupSchema = z.object({
   version: z.literal(1),
@@ -271,7 +281,7 @@ export function calendarEntries(state: State, week: string): CalendarEntry[] {
     const byDate = first.date.localeCompare(second.date)
     if (byDate) return byDate
     const weekday = (parseDate(first.date).getDay() + 6) % 7
-    const ids = state.routine?.orders?.filter(rule => rule.day === weekday && rule.from <= first.date).at(-1)?.ids ?? []
+    const ids = state.routine?.orders?.filter(rule => rule.day === weekday && rule.from <= first.date && (!rule.until || rule.until >= first.date)).at(-1)?.ids ?? []
     const rank = (entry: CalendarEntry) => {
       const index = ids.indexOf(entry.studyRule ?? entry.itemId)
       return index < 0 ? ids.length : index

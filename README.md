@@ -32,7 +32,7 @@ En Android, Chrome puede instalar la compilación de producción desde una direc
 
 ## Planificación
 
-- En **Weekly → Editar semana**, elige un día para editar la plantilla recurrente. Cada cambio puede aplicarse a las ocurrencias futuras, desde una fecha elegida o solo durante la semana actual. Las copias guardadas se administran en el mismo editor. Cada fecha tiene su propio progreso: al registrar una etapa, se guarda una copia de la definición usada en esa fecha.
+- En **Weekly → Editar semana**, elige un día para editar la plantilla recurrente. Elige **Plantilla recurrente** para cambiar las próximas semanas o **Semana específica** para editar solo la semana que selecciones. Las copias guardadas se administran en el mismo editor. Cada fecha tiene su propio progreso: al registrar una etapa, se guarda una copia de la definición usada en esa fecha.
 - Las tareas con fecha se pueden reprogramar individualmente. La opción «Cada semana» crea una ocurrencia por semana desde la fecha inicial. El XP se registra al completar la tarea, con las subtareas como requisito si existen.
 - Academy permite organizar programas por meses, módulos, unidades y semanas. Una sesión se mueve cambiando su fecha o su ubicación. Al completarla quedan registrados sus minutos, XP y fecha en History.
 - Calendario combina las tres fuentes. El menú **Datos** exporta un respaldo JSON y valida el archivo antes de solicitar confirmación para restaurarlo.
@@ -58,3 +58,5 @@ La aplicación mantiene su almacenamiento local. Con un proyecto Supabase config
 2. Configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` en `.env.local` y en el entorno **Preview** de Vercel. Usa la URL HTTPS del proyecto y su clave publicable. No uses la contraseña de la base de datos ni credenciales de servicio en Vite.
 3. Provisiona la cuenta de prueba en Supabase Auth y añade local y la URL exacta de la vista previa a sus URL de redirección permitidas. El inicio de sesión por correo requiere una cuenta existente y abrir el enlace en el mismo navegador que lo solicitó.
 4. Comprueba primero `npm run build` y `npm run preview`. Configura una vista previa de Vercel sin importar mediante una acción que despliegue la rama de producción. La configuración de compilación usa Vite y `dist`. Reserva el despliegue de producción para después de la revisión.
+
+**Datos → Importar rutina personal** agrega una rutina y su agenda de conducción al almacenamiento del navegador. La importación conserva los registros previos y las copias se pueden restaurar desde el editor.

@@ -13,11 +13,11 @@ import Modal from './Modal'
 import CloudBackups from './CloudBackups'
 import { localRepository, readBackup } from './repository'
 import { AcademyView, CalendarView, TaskView } from './PlanningViews'
-import { calendarEntries, findRecord, freshRoutine, isArchived, systemLabels } from './planning'
+import { calendarEntries, findRecord, freshRoutine, isArchived, routineImportSchema, systemLabels } from './planning'
 import type { CalendarEntry } from './planning'
 import { installContent } from './personal'
 import WeeklyEditor from './WeeklyEditor'
-import { migrateWeeklyTemplate } from './weeklyTemplate'
+import { importRoutine, migrateWeeklyTemplate, rememberOriginalRoutine } from './weeklyTemplate'
 import './planning.css'
 
 const tabs = [
@@ -85,7 +85,7 @@ export default function App() {
     localRepository.load().then(saved => {
       const initial = saved ?? emptyState
       const date = dateKey(new Date())
-      const prepared = migrateWeeklyTemplate(installContent(initial, date), date)
+      const prepared = rememberOriginalRoutine(migrateWeeklyTemplate(installContent(initial, date), date), date)
       latest.current = prepared
       setState(prepared)
       if (initial !== prepared) {
@@ -159,11 +159,21 @@ export default function App() {
     try {
       const incoming = readBackup(await file.text())
       ask('¿Restaurar este respaldo?', 'Se reemplazarán los datos locales actuales por los del archivo. Exporta primero si quieres conservar una copia de los datos actuales.', () => {
-        update(() => migrateWeeklyTemplate(installContent(incoming, today), today))
+        update(() => rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today))
         setNotice('Respaldo restaurado.')
       })
     } catch {
       setNotice('El archivo no es un respaldo válido de Lillo Life.')
+    }
+  }
+
+  async function loadRoutine(file: File) {
+    try {
+      const data = routineImportSchema.parse(JSON.parse(await file.text()))
+      update(previous => importRoutine(previous, today, data))
+      setNotice('Rutina importada sin reemplazar tu progreso.')
+    } catch {
+      setNotice('El archivo no tiene un formato de rutina válido.')
     }
   }
 
@@ -308,6 +318,7 @@ export default function App() {
             {renderMissions(weeklyMissions, week, week)}
           </section>
           <section><div className="section-heading"><h2>Misiones del día · {dateLabel(parseDate(day), { weekday: 'long', day: 'numeric' })}</h2></div>
+            {routine.dayLabels?.[weekDays.indexOf(day)] && <p className="schedule-label">{routine.dayLabels[weekDays.indexOf(day)]}</p>}
             {renderMissions(dayMissions.filter(mission => mission.category !== 'habit'), week, day)}
           </section>
           {dayHabits.length > 0 && <section aria-labelledby="weekly-habits">
@@ -348,7 +359,7 @@ export default function App() {
           </div>
         </>}
         {page === 'editor' && <WeeklyEditor key={editorTarget ? editorTarget.itemId + editorTarget.date : 'weekly-template'}
-          state={state} today={today} target={editorTarget} clear={() => setEditorTarget(null)} update={update} notify={setNotice} />}
+          state={state} today={today} calendarWeek={week} target={editorTarget} clear={() => setEditorTarget(null)} update={update} notify={setNotice} />}
         {page === 'tasks' && <TaskView state={state} today={today} target={calendarTarget} update={update} notify={setNotice} clear={() => setCalendarTarget(null)} />}
         {page === 'academy' && <AcademyView state={state} today={today} target={calendarTarget} update={update} ask={ask} notify={setNotice} clear={() => setCalendarTarget(null)} />}
         {page === 'calendar' && <>
@@ -365,8 +376,14 @@ export default function App() {
               event.target.value = ''
             }} /></label>
           </div>
+          <div className="actions"><label className="button secondary file-button">Importar rutina personal
+            <input aria-label="Importar rutina personal" type="file" accept=".json,application/json" onChange={event => {
+              const file = event.target.files?.[0]
+              if (file) void loadRoutine(file)
+              event.target.value = ''
+            }} /></label></div>
           <CloudBackups getState={() => latest.current ?? state} confirm={ask}
-            restore={incoming => update(() => migrateWeeklyTemplate(installContent(incoming, today), today))} />
+            restore={incoming => update(() => rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today))} />
         </>}
         {page === 'history' && <>
           <div className="page-heading"><h1>History</h1><p>Consulta las etapas completadas y el XP ganado.</p></div>

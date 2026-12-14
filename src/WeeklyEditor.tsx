@@ -2,13 +2,13 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChevronDown, ChevronUp, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
-  addDays, categories, cloneMission, dateKey, datedMissions, id, missionsOnDate, parseDate,
+  addDays, categories, cloneMission, dateKey, datedMissions, id, missionsFor, missionsOnDate, parseDate,
   retiredMission, templateFor, weekdayIndex, weekdays, weekKey,
 } from './domain'
 import type { Category, Mission, State } from './domain'
 import { freshRoutine, isArchived, newStudyNode, saveItem } from './planning'
 import type { StudyNode } from './planning'
-import { dayOfWeek, reorderDay, reviseMission, reviseStudy, studyRuleFor, studySeriesId } from './weeklyTemplate'
+import { dayOfWeek, reorderDay, restoreOriginalRoutine, reviseMission, reviseStudy, studyRuleFor, studySeriesId } from './weeklyTemplate'
 import type { StudyRule } from './weeklyTemplate'
 import Modal from './Modal'
 
@@ -16,10 +16,10 @@ type Update = (transform: (state: State) => State) => void
 type Target = { itemId: string; date: string }
 type Row = { key: string; title: string; description: string; time?: string; minutes?: number;
   optional?: boolean; mission?: Mission; study?: StudyRule }
-type Effect = { from: string; temporary: boolean }
+type Effect = { from: string }
 type Draft = { mission?: Mission; study?: StudyRule; new?: boolean; removing?: boolean }
 
-function studyBlocks(state: State, today: string): StudyRule[] {
+function studyBlocks(state: State, today: string, includeTemporary: boolean): StudyRule[] {
   const nodes = state.academy ?? []
   const distinct = new Map<string, StudyRule>()
   for (const node of nodes) {
@@ -31,7 +31,7 @@ function studyBlocks(state: State, today: string): StudyRule[] {
     const day = programming ? [0, 3, 6][slot] : weekdayIndex(parseDate(node.date))
     const thisWeek = dayOfWeek(today, day)
     const date = thisWeek < today ? dateKey(addDays(parseDate(thisWeek), 7)) : thisWeek
-    const rule = studyRuleFor(state, series, date)
+    const rule = studyRuleFor(state, series, date, includeTemporary)
     distinct.set(series, rule ?? {
       id: series, from: today, day, title: programming ? 'Programación' : node.title,
       description: programming ? 'Sesión del programa de Desarrollo de Software, IA y Emprendimiento.' : node.description,
@@ -60,8 +60,8 @@ function addStudy(state: State, rule: StudyRule): State {
   return reviseStudy({ ...state, academy: [...nodes, ...missing, node] }, rule)
 }
 
-export default function WeeklyEditor({ state, today, target, clear, update, notify }: {
-  state: State; today: string; target: Target | null; clear: () => void; update: Update; notify: (message: string) => void
+export default function WeeklyEditor({ state, today, calendarWeek, target, clear, update, notify }: {
+  state: State; today: string; calendarWeek: string; target: Target | null; clear: () => void; update: Update; notify: (message: string) => void
 }) {
   const [weekday, setWeekday] = useState(target ? weekdayIndex(parseDate(target.date)) : weekdayIndex(parseDate(today)))
   const [draft, setDraft] = useState<Draft | null>(() => {
@@ -75,19 +75,30 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
   const [saved, setSaved] = useState('')
   const [copyName, setCopyName] = useState<string | null>(null)
   const [activation, setActivation] = useState(false)
-  const [preview, setPreview] = useState(today)
+  const currentWeek = weekKey(parseDate(today))
+  const futureWeek = dateKey(addDays(parseDate(currentWeek), 7))
+  const [scope, setScope] = useState<'recurring' | 'week'>(target ? 'week' : 'recurring')
+  const [selectedWeek, setSelectedWeek] = useState(calendarWeek < currentWeek ? currentWeek : calendarWeek)
+  const [restore, setRestore] = useState(false)
+  const [preview, setPreview] = useState(futureWeek)
+  const weekMode = scope === 'week'
+  const scopeStart = weekMode ? selectedWeek < today ? today : selectedWeek : futureWeek
+  const scopeEnd = weekMode ? dateKey(addDays(parseDate(selectedWeek), 6)) : undefined
   const firstDate = dayOfWeek(preview, weekday)
-  const selectedDate = firstDate < preview ? dateKey(addDays(parseDate(firstDate), 7)) : firstDate
+  const selectedDate = weekMode ? dayOfWeek(selectedWeek, weekday) : firstDate < preview ? dateKey(addDays(parseDate(firstDate), 7)) : firstDate
+  const locked = weekMode && selectedDate < today
   const routine = state.routine ?? freshRoutine()
-  const copy = routine.templates.find(item => item.id === saved)
-  const plan = (copy?.missions ?? templateFor(state, selectedDate)).filter(mission => !retiredMission(mission))
-  const flexible = plan.filter(mission => mission.frequency === 'weekly')
-  const blocks = copy ? [] : studyBlocks(state, preview)
+  const copy = weekMode ? undefined : routine.templates.find(item => item.id === saved)
+  const plan = (copy?.missions ?? templateFor(state, selectedDate,
+    weekMode ? missionsFor(state, selectedWeek) : undefined, weekMode)).filter(mission => !retiredMission(mission))
+  const flexible = (weekMode && locked ? templateFor(state, scopeStart, missionsFor(state, selectedWeek)) : plan)
+    .filter(mission => mission.frequency === 'weekly')
+  const blocks = copy ? [] : studyBlocks(state, weekMode ? selectedWeek : preview, weekMode)
   const rows: Row[] = [
     ...missionsOnDate(plan, selectedDate).map(mission => ({ ...mission, key: mission.id, mission })),
     ...blocks.filter(block => block.day === weekday).map(study => ({ ...study, key: study.id, study })),
   ]
-  const order = routine.orders?.filter(rule => rule.day === weekday && rule.from <= selectedDate).at(-1)?.ids ?? []
+  const order = routine.orders?.filter(rule => rule.day === weekday && rule.from <= selectedDate && (!rule.until || weekMode && rule.until >= selectedDate)).at(-1)?.ids ?? []
   const ranks = new Map(order.map((key, index) => [key, index]))
   rows.sort((first, second) => (ranks.get(first.key) ?? Infinity) - (ranks.get(second.key) ?? Infinity))
 
@@ -107,14 +118,14 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
           return { ...previous, routine: { ...source, templates: saveItem(source.templates, { ...copy, missions: items }) } }
         }
         return reviseMission(previous, effect.from, mission.id, next.removing ? null : mission,
-          effect.temporary ? dateKey(addDays(parseDate(weekKey(parseDate(effect.from))), 6)) : undefined)
+          scopeEnd)
       }
       if (!next.study) return previous
       const rule = { ...next.study, from: effect.from, removed: next.removing,
-        until: effect.temporary ? dateKey(addDays(parseDate(weekKey(parseDate(effect.from))), 6)) : undefined }
+        until: scopeEnd }
       return next.new && !next.removing ? addStudy(previous, rule) : reviseStudy(previous, rule)
     })
-    if (effect.from > today) setPreview(effect.from)
+    if (!weekMode && effect.from > futureWeek) setPreview(effect.from)
     if (next.study && !next.removing) setWeekday(next.study.day)
     close()
     notify(next.removing ? 'Actividad quitada del plan.' : 'Actividad guardada.')
@@ -134,7 +145,7 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
         const updated = { ...copy, missions: [...visible, ...copy.missions.filter(item => !keys.includes(item.id))] }
         update(previous => ({ ...previous, routine: { ...(previous.routine ?? freshRoutine()),
           templates: saveItem(previous.routine?.templates ?? [], updated) } }))
-      } else update(previous => reorderDay(previous, preview, weekday, keys))
+      } else update(previous => reorderDay(previous, weekMode ? scopeStart : preview, weekday, keys, scopeEnd))
     }
     return <article className={`mission editor-row template-row ${row.study ? 'source-academy' : 'source-routine'}`} key={row.key}>
       <div className="mission-copy"><h3>{row.title}</h3><p>{[
@@ -143,13 +154,13 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
       ].filter(Boolean).join(' · ')}</p></div>
       <div className="row-actions">
         {index !== undefined && <>
-          <button className="icon-button" disabled={index === 0} aria-label={`Subir ${row.title}`} onClick={() => move(-1)}><ChevronUp size={16} /></button>
-          <button className="icon-button" disabled={index === rows.length - 1} aria-label={`Bajar ${row.title}`} onClick={() => move(1)}><ChevronDown size={16} /></button>
+          <button className="icon-button" disabled={locked || index === 0} aria-label={`Subir ${row.title}`} onClick={() => move(-1)}><ChevronUp size={16} /></button>
+          <button className="icon-button" disabled={locked || index === rows.length - 1} aria-label={`Bajar ${row.title}`} onClick={() => move(1)}><ChevronDown size={16} /></button>
         </>}
-        <button className="icon-button" aria-label={`Editar ${row.title}`} onClick={() => setDraft(editable)}><Pencil size={16} /></button>
-        {row.mission && <button className="icon-button" aria-label={`Duplicar ${row.title}`} onClick={() =>
+        <button className="icon-button" disabled={locked} aria-label={`Editar ${row.title}`} onClick={() => setDraft(editable)}><Pencil size={16} /></button>
+        {row.mission && <button className="icon-button" disabled={locked} aria-label={`Duplicar ${row.title}`} onClick={() =>
           setDraft({ mission: cloneMission(row.mission!, row.title + ' (copia)'), new: true })}><Copy size={16} /></button>}
-        <button className="icon-button danger" aria-label={`Quitar ${row.title}`} onClick={() => setDraft({ ...editable, removing: true })}><Trash2 size={16} /></button>
+        <button className="icon-button danger" disabled={locked} aria-label={`Quitar ${row.title}`} onClick={() => setDraft({ ...editable, removing: true })}><Trash2 size={16} /></button>
       </div>
     </article>
   }
@@ -160,33 +171,54 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
   }
 
   return <>
-    <div className="page-heading"><h1>Editar semana</h1><p>{copy ? copy.title : 'Plantilla semanal recurrente'}</p></div>
+    <div className="page-heading"><h1>Editar semana</h1></div>
+    <div className="actions scope-switch" aria-label="Alcance de edición">
+      <button className="button secondary" aria-pressed={!weekMode} onClick={() => { setScope('recurring'); setDraft(null) }}>Plantilla recurrente</button>
+      <button className="button secondary" aria-pressed={weekMode} onClick={() => { setScope('week'); setDraft(null) }}>Semana específica</button>
+    </div>
+    {weekMode ? <div className="filters"><label>Semana del calendario<input aria-label="Semana del calendario" type="date" min={currentWeek} value={selectedWeek}
+      onChange={event => { if (event.target.value >= currentWeek) setSelectedWeek(weekKey(parseDate(event.target.value))) }} /></label>
+      <p>Los cambios solo se aplican a esta semana.</p></div> :
+      <p className="editor-note">{copy?.title ?? 'Los cambios se aplican desde la próxima semana o la fecha que elijas.'}</p>}
+    {locked && <p className="editor-note">El plan de los días anteriores se conserva.</p>}
     <div className="week-days template-days" aria-label="Días de la plantilla">
       {weekdays.map((label, index) => <button key={label} className="template-day" aria-label={label}
         aria-pressed={weekday === index} onClick={() => setWeekday(index)}><span className="full-day">{label}</span><span className="short-day">{label.slice(0, 3)}</span></button>)}
     </div>
-    <section><div className="section-heading"><h2>{weekdays[weekday]}</h2><button className="button primary" onClick={() => create()}><Plus size={17} /> Añadir actividad</button></div>
+    <section><div className="section-heading"><h2>{weekdays[weekday]}{routine.dayLabels?.[weekday] && ' · ' + routine.dayLabels[weekday]}</h2><button className="button primary" disabled={locked} onClick={() => create()}><Plus size={17} /> Añadir actividad</button></div>
       {rows.length ? <div className="mission-list">{rows.map((row, index) => showRow(row, index))}</div> : <p className="empty">Sin actividades para este día.</p>}
     </section>
     <details className="study-node template-extra"><summary>Actividades flexibles de la semana</summary>
       <div className="mission-list">{flexible.map(mission => showRow({ ...mission, key: mission.id, mission }))}</div>
-      <div className="actions"><button className="button secondary" onClick={() => create('weekly')}><Plus size={16} /> Añadir actividad flexible</button></div>
+      <div className="actions"><button className="button secondary" disabled={locked} onClick={() => create('weekly')}><Plus size={16} /> Añadir actividad flexible</button></div>
     </details>
-    <details className="study-node template-extra"><summary>Copias de la plantilla</summary>
+    {!weekMode && <details className="study-node template-extra"><summary>Copias y restauración de la plantilla</summary>
       <div className="filters">
         <label>Plantilla<select value={saved} onChange={event => setSaved(event.target.value)}>
           <option value="">Plantilla activa</option>{routine.templates.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
         </select></label>
         <button className="button secondary" onClick={() => setCopyName('')}>Guardar una copia</button>
         {copy && <button className="button secondary" onClick={() => setActivation(true)}>Activar copia</button>}
+        {routine.original && <button className="button secondary" onClick={() => setRestore(true)}>Restaurar plantilla original</button>}
       </div>
-    </details>
-    <details className="study-node template-extra" open={preview > today || undefined}><summary>Vista por fecha</summary>
-      <div className="filters"><label>Fecha de referencia<input type="date" min={today} value={preview} onChange={event => {
-        if (event.target.value >= today) setPreview(event.target.value)
-      }} /></label><button className="button secondary" onClick={() => setPreview(today)}>Volver a hoy</button></div>
-    </details>
-    {draft && <ActivityEditor key={draft.mission?.id ?? draft.study?.id} draft={draft} today={today}
+    </details>}
+    {!weekMode && <details className="study-node template-extra" open={preview > futureWeek || undefined}><summary>Vista por fecha</summary>
+      <div className="filters"><label>Fecha de referencia<input type="date" min={futureWeek} value={preview} onChange={event => {
+        if (event.target.value >= futureWeek) setPreview(event.target.value)
+      }} /></label><button className="button secondary" onClick={() => setPreview(futureWeek)}>Volver a la próxima semana</button></div>
+    </details>}
+    {restore && <Modal title="¿Restaurar la plantilla original?" onClose={() => setRestore(false)}>
+      <p>La plantilla recurrente se restaurará desde la próxima semana. Las excepciones por semana y el historial se conservan.</p>
+      <div className="actions"><button className="button secondary" onClick={() => setRestore(false)}>Cancelar</button>
+        <button className="button primary" onClick={() => {
+          update(previous => restoreOriginalRoutine(previous, futureWeek))
+          setRestore(false)
+          setSaved('')
+          setPreview(futureWeek)
+          notify('Plantilla original restaurada.')
+        }}>Restaurar desde la próxima semana</button></div>
+    </Modal>}
+    {draft && <ActivityEditor key={draft.mission?.id ?? draft.study?.id} draft={draft} today={scopeStart} weekMode={weekMode}
       weekday={weekday} savedCopy={!!copy} close={close} onSave={saveDraft} />}
     {copyName !== null && <Modal title="Guardar copia" onClose={() => setCopyName(null)}>
       <form className="mission-form" onSubmit={event => {
@@ -205,20 +237,20 @@ export default function WeeklyEditor({ state, today, target, clear, update, noti
         const from = String(new FormData(event.currentTarget).get('start'))
         update(previous => {
           let next = previous
-          for (const mission of templateFor(previous, from)) next = reviseMission(next, from, mission.id, null)
+          for (const mission of templateFor(previous, from, undefined, false)) next = reviseMission(next, from, mission.id, null)
           for (const mission of copy.missions) next = reviseMission(next, from, mission.id, mission)
           return next
         })
         setActivation(false)
         setSaved('')
         notify('Copia activada.')
-      }}><label>Fecha de inicio<input name="start" type="date" required min={today} defaultValue={today} /></label><button className="button primary">Activar copia</button></form>
+      }}><label>Fecha de inicio<input name="start" type="date" required min={futureWeek} defaultValue={futureWeek} /></label><button className="button primary">Activar copia</button></form>
     </Modal>}
   </>
 }
 
-function ActivityEditor({ draft, today, weekday, savedCopy, close, onSave }: {
-  draft: Draft; today: string; weekday: number; savedCopy: boolean; close: () => void; onSave: (draft: Draft, effect: Effect) => void
+function ActivityEditor({ draft, today, weekday, savedCopy, weekMode, close, onSave }: {
+  draft: Draft; today: string; weekday: number; savedCopy: boolean; weekMode: boolean; close: () => void; onSave: (draft: Draft, effect: Effect) => void
 }) {
   const [mission, setMission] = useState(draft.mission)
   const [study, setStudy] = useState(draft.study)
@@ -235,8 +267,8 @@ function ActivityEditor({ draft, today, weekday, savedCopy, close, onSave }: {
       setError('Completa el nombre, los días y las etapas de la actividad.')
       return
     }
-    if (study) onSave({ ...draft, mission: undefined, study: { ...study, title } }, { from: mode === 'date' ? date : today, temporary: mode === 'week' })
-    else if (mission && stages) onSave({ ...draft, mission: { ...mission, title, stages } }, { from: mode === 'date' ? date : today, temporary: mode === 'week' })
+    if (study) onSave({ ...draft, mission: undefined, study: { ...study, title } }, { from: mode === 'date' ? date : today })
+    else if (mission && stages) onSave({ ...draft, mission: { ...mission, title, stages } }, { from: mode === 'date' ? date : today })
   }
   return <Modal title={draft.removing ? 'Quitar actividad' : draft.new ? 'Añadir actividad' : 'Editar actividad'} onClose={close}>
     <form className="mission-form" onSubmit={submit}>
@@ -262,7 +294,7 @@ function ActivityEditor({ draft, today, weekday, savedCopy, close, onSave }: {
             }
           }}>
             {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            {(draft.new && !savedCopy || study) && <option value="academy">Programación · Academy</option>}
+            {(draft.new && !savedCopy && !weekMode || study) && <option value="academy">Programación · Academy</option>}
           </select></label>
           <label>Hora de inicio<input type="time" value={activity.time ?? ''} onChange={event => {
             if (study) setStudy({ ...study, time: event.target.value })
@@ -305,9 +337,9 @@ function ActivityEditor({ draft, today, weekday, savedCopy, close, onSave }: {
           </fieldset>
         </details>}
       </>}
-      {!savedCopy && <label>Aplicar cambios<select value={mode} onChange={event => setMode(event.target.value)}>
+      {!savedCopy && !weekMode && <label>Aplicar cambios<select value={mode} onChange={event => setMode(event.target.value)}>
         <option value="future">Todas las ocurrencias futuras</option><option value="date">Desde una fecha</option>
-        {!(draft.new && study) && <option value="week">Solo esta semana</option>}
+
       </select></label>}
       {mode === 'date' && <label>Fecha de inicio<input type="date" required min={today} value={date} onChange={event => setDate(event.target.value)} /></label>}
       {error && <p className="error" role="alert">{error}</p>}

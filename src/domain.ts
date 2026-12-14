@@ -118,9 +118,11 @@ export function missionsFor(state: State, week: string) {
   return (state.routine?.overrides[week] ?? state.weeks[week] ?? routineTemplate(state, week)).filter(mission => !retiredMission(mission))
 }
 
-export function templateFor(state: State, date: string, base = routineTemplate(state, weekKey(parseDate(date)))) {
+export function templateFor(state: State, date: string, base = routineTemplate(state, weekKey(parseDate(date))), includeTemporary = true) {
   const missions = new Map(base.map(mission => [mission.id, mission]))
-  for (const change of state.routine?.changes ?? []) {
+  const changes = state.routine?.changes ?? []
+  const active = includeTemporary ? [...changes.filter(change => !change.until), ...changes.filter(change => !!change.until)] : changes.filter(change => !change.until)
+  for (const change of active) {
     if (change.from > date || (change.until && change.until < date)) continue
     if (change.mission) missions.set(change.id, change.mission)
     else missions.delete(change.id)
@@ -149,7 +151,7 @@ export function datedMissions(state: State, period: string, flexible = false, re
 
 export function orderedDay(state: State, missions: Mission[], day: string) {
   const index = weekdayIndex(parseDate(day))
-  const order = state.routine?.orders?.filter(rule => rule.day === index && rule.from <= day).at(-1)?.ids ?? []
+  const order = state.routine?.orders?.filter(rule => rule.day === index && rule.from <= day && (!rule.until || rule.until >= day)).at(-1)?.ids ?? []
   const rank = new Map(order.map((key, index) => [key, index]))
   return [...missions].sort((first, second) => (rank.get(first.id) ?? Infinity) - (rank.get(second.id) ?? Infinity))
 }
