@@ -1,5 +1,5 @@
 import type { PlanningRecord, Routine, StudyNode, Task } from './planning'
-import { careSlotForTitle, displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
+import { displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
 import type { MovementType, SleepData } from './lifestyle'
 import type { CareSetting, CareSlot, HomeGroup } from './homePlan'
 
@@ -104,21 +104,20 @@ export const categories: Record<Category, string> = {
   leisure: 'Gaming & Free Time',
   development: 'Desarrollo personal',
   recovery: 'Descanso y recuperación',
-  care: 'Cuidado diario',
+  care: 'Cuidado personal',
 }
 
 const starter: Mission[] = [
   { id: 'move', title: 'MOVIMIENTO DIARIO', description: 'Elige la actividad física que hiciste hoy.', frequency: 'daily', category: 'movement', xp: 60, stages: ['Calienta 5 minutos', 'Haz 20–30 minutos de actividad física', 'Estira para cerrar'].map((label, index) => ({ id: `move-${index}`, label })) },
-  { id: 'weekly-review', title: 'Organiza tu semana', description: 'Elige tus prioridades y revisa cómo te fue.', frequency: 'weekly', category: 'focus', xp: 100, stages: [{ id: 'week-1', label: 'Define tres prioridades' }, { id: 'week-2', label: 'Revisa tus avances' }] },
 ]
 
 export function retiredMission(mission: Pick<Mission, 'id' | 'title'>) {
   const title = mission.title.trim().toLowerCase().replace(/\s+/g, ' ').replace(/(?: \(copia\))+$/, '')
-  return ['focus', 'wind-down'].includes(mission.id) || ['modo enfoque', 'pausa para ti'].includes(title)
+  return ['focus', 'wind-down'].includes(mission.id) || ['modo enfoque', 'pausa para ti', 'organiza tu semana'].includes(title)
 }
 
 function activePlan(missions: Mission[]) {
-  const active = missions.filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission) && !careSlotForTitle(mission.title))
+  const active = missions.filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission))
   const movement = active.find(mission => mission.id === 'move') ?? active.find(isDailyMovement)
   return active.filter(mission => !isDailyMovement(mission) || mission === movement).map(displayMission)
 }

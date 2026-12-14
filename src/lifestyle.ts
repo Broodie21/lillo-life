@@ -41,11 +41,6 @@ export function isSleepCheckbox(mission: Pick<Mission, 'id' | 'title'>) {
   return mission.id === 'personal-sleep' || /^sleep protocol$/i.test(mission.title.trim())
 }
 
-export function careSlotForTitle(title: string) {
-  const match = title.trim().match(/^darle remedio a .+? \((mañana|tarde)\)$/i)
-  return match ? match[1].toLowerCase() === 'mañana' ? 'morning' : 'afternoon' : undefined
-}
-
 export function isRecovery(mission: Pick<Mission, 'id' | 'title'>) {
   return /^(personal-(gym-rest|recovery|recovery-walk))$/.test(mission.id) ||
     /^(descanso de gimnasio|día de recuperación|caminata suave de recuperación)$/i.test(mission.title.trim())

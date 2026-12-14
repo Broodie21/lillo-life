@@ -1,21 +1,31 @@
 import { templateFor } from './domain'
-import type { Activity, Mission, State } from './domain'
-import { careSlotForTitle } from './lifestyle'
+import type { Mission, State } from './domain'
 import { reviseMission } from './weeklyTemplate'
 
 export const careSlots = ['morning', 'afternoon'] as const
 export type CareSlot = typeof careSlots[number]
 export type CareSetting = { title: string; reminder: string; status: 'active' | 'paused' | 'archived' }
 
-export const defaultCare: Record<CareSlot, CareSetting> = {
-  morning: { title: 'Cuidado diario (mañana)', reminder: '', status: 'active' },
-  afternoon: { title: 'Cuidado diario (tarde)', reminder: '', status: 'active' },
-}
-
-export const careMissionId = (slot: CareSlot) => 'daily-care-' + slot
-
-export function careRecorded(entry: Activity, slot: CareSlot, day: string) {
-  return entry.period === day && ((entry.category === 'care' && entry.missionId.endsWith('daily-care-' + slot)) || entry.missionId === careMissionId(slot) || careSlotForTitle(entry.title) === slot)
+export function migratePersonalCareHabits(state: State, today: string): State {
+  if (state.content?.includes('personal-care-habits-v1')) return state
+  let next = state
+  for (const slot of careSlots) {
+    const setting = state.care?.[slot]
+    if (!setting || setting.status !== 'active') continue
+    const period = slot === 'morning' ? 'mañana' : 'tarde'
+    const defaultTitles = [`cuidado diario (${period})`]
+    const title = setting.title.trim().toLowerCase()
+    if (!setting.reminder && (defaultTitles.includes(title) || (title.startsWith('darle remedio a ') && title.endsWith(`(${period})`)))) continue
+    const prior = state.activity.find(entry => entry.category === 'care' && entry.missionId.endsWith('daily-care-' + slot))
+    const id = prior?.missionId ?? 'custom-care-habit-' + slot
+    if (templateFor(next, today).some(mission =>
+      mission.id === id || mission.title.trim().toLowerCase() === setting.title.trim().toLowerCase())) continue
+    next = reviseMission(next, today, id, {
+      id, title: setting.title, description: '', category: 'habit', frequency: 'daily',
+      optional: true, xp: 0, stages: [{ id: prior?.stageId ?? 'recorded', label: 'Completar cuidado personal' }],
+    })
+  }
+  return { ...next, content: [...(next.content ?? []), 'personal-care-habits-v1'] }
 }
 
 export const homeGroups = {
@@ -28,6 +38,7 @@ export const homeGroups = {
 export type HomeGroup = keyof typeof homeGroups
 
 export function installHomePlan(state: State, today: string): State {
+  state = migratePersonalCareHabits(state, today)
   if (state.content?.includes('home-plan-v1')) return state
   const bedtime: Mission = {
     id: 'home-early-bedtime', title: 'Acostarme temprano', description: 'Registra si te acostaste a la hora que te propusiste.',

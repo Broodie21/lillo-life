@@ -5,14 +5,13 @@ import {
   Copy, Database, Dumbbell, History, ListTodo, House, RotateCcw, Sparkles, Target, TreePalm, Trophy, Zap,
 } from 'lucide-react'
 import {
-  addDays, categories, dateKey, dateLabel, datedMissions, isOccurrence, missionsFor,
+  addDays, categories, dateKey, dateLabel, datedMissions, id, isOccurrence, missionsFor,
   parseDate, retiredMission, stageXp, templateFor, toggleStage, weekdays, weekKey, weekLabel,
 } from './domain'
 import type { Activity, Mission, State } from './domain'
 import SleepPanel from './SleepPanel'
-import DailyCare from './DailyCare'
-import { careMissionId, careRecorded, careSlots, defaultCare, homeGroups, installHomePlan } from './homePlan'
-import type { CareSlot, HomeGroup } from './homePlan'
+import { homeGroups, installHomePlan } from './homePlan'
+import type { HomeGroup } from './homePlan'
 import { activityTypes, defaultSleep, isDailyMovement, isRecovery, isScheduledWalk } from './lifestyle'
 import type { MovementType } from './lifestyle'
 import Modal from './Modal'
@@ -23,7 +22,7 @@ import { calendarEntries, findRecord, freshRoutine, isArchived, routineImportSch
 import type { CalendarEntry } from './planning'
 import { installContent } from './personal'
 import WeeklyEditor from './WeeklyEditor'
-import { importRoutine, migrateWeeklyTemplate, rememberOriginalRoutine } from './weeklyTemplate'
+import { reviseMission, importRoutine, migrateWeeklyTemplate, rememberOriginalRoutine } from './weeklyTemplate'
 import './planning.css'
 
 const tabs = [
@@ -80,6 +79,7 @@ export default function App() {
   const saves = useRef(Promise.resolve())
   const [storageError, setStorageError] = useState('')
   const [notice, setNotice] = useState('')
+  const [homeMission, setHomeMission] = useState<'habit' | 'side' | null>(null)
   const [homeEntry, setHomeEntry] = useState<CalendarEntry | null>(null)
   const [calendarTarget, setCalendarTarget] = useState<CalendarEntry | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ itemId: string; date: string } | null>(null)
@@ -102,7 +102,7 @@ export default function App() {
     const onHash = () => {
       const targetPage = currentPage()
       setPage(targetPage)
-      if (targetPage !== 'home') setHomeEntry(null)
+      if (targetPage !== 'home') { setHomeEntry(null); setHomeMission(null) }
       if (targetPage !== 'editor') setEditorTarget(null)
       if (targetPage !== 'tasks' && targetPage !== 'academy') setCalendarTarget(null)
     }
@@ -254,8 +254,6 @@ export default function App() {
   const habitDone = [...habitProgress.values()].reduce((sum, count) => sum + count, 0)
 
   const homeWeekMissions = datedMissions(state, currentWeek, true, today)
-  const careActive = careSlots.filter(slot => (state.care?.[slot] ?? defaultCare[slot]).status === 'active')
-  const careDone = careActive.filter(slot => state.activity.some(entry => careRecorded(entry, slot, today))).length
   const sleepLogged = Boolean(state.sleep?.logs[today])
   const homeWeekDates = Array.from({ length: 7 }, (_, index) => dateKey(addDays(parseDate(currentWeek), index)))
   const homeHabitOccurrences = homeWeekDates.flatMap(date => datedMissions(state, date)
@@ -268,20 +266,6 @@ export default function App() {
   const upcoming = [...calendarEntries(state, currentWeek), ...calendarEntries(state, nextHomeWeek)]
     .filter(entry => entry.date > today && !entry.done && (entry.system !== 'routine' ||
       datedMissions(state, entry.date).some(mission => mission.id === entry.itemId && mission.frequency === 'scheduled'))).slice(0, 8)
-
-  function toggleCare(slot: CareSlot) {
-    update(previous => {
-      const setting = previous.care?.[slot] ?? defaultCare[slot]
-      if (setting.status !== 'active') return previous
-      const missionId = careMissionId(slot)
-      const existing = previous.activity.find(entry => careRecorded(entry, slot, today))
-      if (existing) return existing.missionId !== missionId ? previous :
-        { ...previous, activity: previous.activity.filter(entry => entry.id !== existing.id) }
-      return { ...previous, activity: [...previous.activity, { id: `${missionId}:${today}`, missionId, title: setting.title,
-        week: currentWeek, period: today, stageId: 'recorded', stage: 'Cuidado registrado', frequency: 'daily',
-        at: new Date().toISOString(), xp: 0, category: 'care' }] }
-    })
-  }
 
   function homeGroup(category: string, mission?: Mission): HomeGroup {
     if (category === 'movement' && !(mission && isRecovery(mission))) return 'fitness'
@@ -373,20 +357,9 @@ export default function App() {
             <div className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
               <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
               <Stat icon={<Target size={20} />} tone="blue" label="PROGRESO DE HOY"
-                value={`${completedToday.length + careDone + Number(sleepLogged) + todayAgenda.filter(entry => entry.done).length} / ${countedToday.length + careActive.length + 1 + todayAgenda.length}`} detail="Actividades registradas" />
+                value={`${completedToday.length + Number(sleepLogged) + todayAgenda.filter(entry => entry.done).length} / ${countedToday.length + 1 + todayAgenda.length}`} detail="Actividades registradas" />
               <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
             </div>
-          </details>
-          <details className="home-section" open><summary>Cuidado diario <small>{careDone} de {careActive.length}</small></summary>
-            <DailyCare state={state} day={today} toggle={toggleCare} save={(slot, setting) => {
-              update(previous => ({ ...previous, care: { ...previous.care, [slot]: setting } }))
-              setNotice('Cuidado actualizado.')
-            }} />
-          </details>
-          <details className="home-section" open><summary>Hábitos diarios</summary>
-            <p className="editor-note">{completedToday.filter(mission => mission.category === 'habit').length + Number(sleepLogged)} de {todaysHabits.length + 1} hoy · {homeHabitDone} de {homeHabitTotal} esta semana</p>
-            {todaysHabits.length > 0 && renderMissions(todaysHabits, currentWeek, today)}
-            <div className="home-sleep"><h3>Sleep Protocol · {sleepLogged ? 'Registrado' : 'Pendiente'}</h3>{sleepPanel(today)}</div>
           </details>
           <details className="home-section" open><summary>Actividades de hoy</summary>
             <TaskView state={state} today={today} dashboard target={homeEntry?.system === 'task' ? homeEntry : null}
@@ -416,7 +389,16 @@ export default function App() {
             </details>
           </details>
           <details className="home-section" open><summary>Misiones secundarias de la semana</summary>
-            {renderMissions(homeWeekMissions, currentWeek, currentWeek)}
+            {homeWeekMissions.length > 0
+              ? renderMissions(homeWeekMissions.map(mission => ({ ...mission, optional: true })), currentWeek, currentWeek)
+              : <p className="editor-note">Aún no tienes misiones secundarias.</p>}
+            <button className="button secondary home-add-habit" onClick={() => setHomeMission('side')}>Nueva misión secundaria</button>
+          </details>
+          <details className="home-section" open><summary>Hábitos diarios</summary>
+            <p className="editor-note">{todaysHabits.filter(mission => mission.stages.every(stage => state.activity.some(entry => isOccurrence(entry, mission, currentWeek, today) && entry.stageId === stage.id))).length + Number(sleepLogged)} de {todaysHabits.length + 1} hoy · {homeHabitDone} de {homeHabitTotal} esta semana</p>
+            {todaysHabits.length > 0 && renderMissions(todaysHabits, currentWeek, today)}
+            <button className="button secondary home-add-habit" onClick={() => setHomeMission('habit')}>Nuevo hábito</button>
+            <div className="home-sleep"><h3>Sleep Protocol · {sleepLogged ? 'Registrado' : 'Pendiente'}</h3>{sleepPanel(today)}</div>
           </details>
           <details className="home-section"><summary>Próximas actividades</summary>
             {upcoming.length ? homeEntries(upcoming, true) : <p className="editor-note">No hay actividades próximas con hora o fecha.</p>}
@@ -527,6 +509,33 @@ export default function App() {
           ))}</ol> : <Empty text="Tus actividades completadas aparecerán aquí." action={<a className="button secondary" href="#home">Ver misiones <ArrowRight size={16} /></a>} />}
         </>}
       </main>
+      {homeMission && <Modal title={homeMission === 'habit' ? 'Nuevo hábito' : 'Nueva misión secundaria'} onClose={() => setHomeMission(null)}>
+        <form className="mission-form" onSubmit={event => {
+          event.preventDefault()
+          const values = new FormData(event.currentTarget)
+          const title = String(values.get('title') ?? '').trim()
+          if (!title) return
+          const key = id()
+          const habit = homeMission === 'habit'
+          const mission: Mission = {
+            id: key, title, description: String(values.get('description') ?? '').trim(),
+            category: habit ? 'habit' : 'errands', frequency: habit ? 'daily' : 'weekly',
+            stages: [{ id: id(), label: 'Completar' }], optional: true, xp: Number(values.get('xp') ?? 0),
+          }
+          if (retiredMission(mission)) {
+            setNotice('Elige un objetivo concreto para tu misión.')
+            return
+          }
+          update(previous => reviseMission(previous, today, key, mission))
+          setHomeMission(null)
+          setNotice(habit ? 'Hábito creado.' : 'Misión secundaria creada.')
+        }}>
+          <label>Nombre<input name="title" maxLength={100} required /></label>
+          <label>Descripción<textarea name="description" rows={2} /></label>
+          <label>XP opcional<input name="xp" type="number" min="0" max="10000" defaultValue={0} required /></label>
+          <button className="button primary">{homeMission === 'habit' ? 'Guardar hábito' : 'Guardar misión'}</button>
+        </form>
+      </Modal>}
       {confirmation && <Modal title={confirmation.title} onClose={() => setConfirmation(null)}>
         <p>{confirmation.detail}</p>
         <div className="actions"><button className="button secondary" onClick={() => setConfirmation(null)}>Cancelar</button><button className="button danger" onClick={() => {
