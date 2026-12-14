@@ -1,0 +1,36 @@
+{
+  "name": "lillo-life",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Broodie21/lillo-life.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Broodie21/lillo-life/issues"
+  },
+  "homepage": "https://github.com/Broodie21/lillo-life#readme",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "private": true
+}

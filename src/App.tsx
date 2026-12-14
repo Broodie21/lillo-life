@@ -1,0 +1,445 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import {
+  ArrowDownToLine, ArrowRight, BookOpen, CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight,
+  Copy, Database, Dumbbell, History, ListTodo, House, RotateCcw, Sparkles, Target, TreePalm, Trophy, Zap,
+} from 'lucide-react'
+import {
+  addDays, categories, dateKey, dateLabel, datedMissions, isOccurrence, missionsFor,
+  parseDate, retiredMission, stageXp, templateFor, toggleStage, weekdays, weekKey, weekLabel,
+} from './domain'
+import type { Activity, Mission, State } from './domain'
+import Modal from './Modal'
+import CloudBackups from './CloudBackups'
+import { localRepository, readBackup } from './repository'
+import { AcademyView, CalendarView, TaskView } from './PlanningViews'
+import { calendarEntries, findRecord, freshRoutine, isArchived, systemLabels } from './planning'
+import type { CalendarEntry } from './planning'
+import { installContent } from './personal'
+import WeeklyEditor from './WeeklyEditor'
+import { migrateWeeklyTemplate } from './weeklyTemplate'
+import './planning.css'
+
+const tabs = [
+  { key: 'home', label: 'Home', icon: House },
+  { key: 'weekly', label: 'Mi semana', icon: CalendarDays },
+  { key: 'tasks', label: 'Tareas', icon: ListTodo },
+  { key: 'academy', label: 'Academy', icon: BookOpen },
+  { key: 'calendar', label: 'Calendario', icon: CalendarRange },
+  { key: 'history', label: 'History', icon: History },
+  { key: 'backup', label: 'Datos', icon: Database },
+] as const
+
+type Page = typeof tabs[number]['key'] | 'editor'
+type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+const categoryIcons = { movement: Dumbbell, focus: Target, wellness: Sparkles, habit: Check, relationship: Sparkles, errands: ListTodo }
+const emptyState: State = { version: 1, weeks: {}, activity: [] }
+const levelSize = 250
+
+function scheduleLabel(mission: Mission) {
+  return weekdays.filter((_, index) => mission.weekdays?.includes(index)).join(', ')
+}
+
+function currentPage(): Page {
+  if (location.hash === '#editor') return 'editor'
+  return tabs.find(tab => '#' + tab.key === location.hash)?.key ?? 'home'
+}
+
+function useToday() {
+  const [today, setToday] = useState(() => dateKey(new Date()))
+  useEffect(() => {
+    const update = () => setToday(dateKey(new Date()))
+    const timer = window.setInterval(update, 30_000)
+    window.addEventListener('focus', update)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', update)
+    }
+  }, [])
+  return today
+}
+
+export default function App() {
+  const today = useToday()
+  const currentWeek = weekKey(parseDate(today))
+  const [chosenWeek, setChosenWeek] = useState<string | null>(null)
+  const [chosenDay, setChosenDay] = useState<string | null>(null)
+  const week = chosenWeek ?? currentWeek
+  const day = chosenDay && weekKey(parseDate(chosenDay)) === week
+    ? chosenDay
+    : week === currentWeek ? today : week
+  const [page, setPage] = useState(currentPage)
+  const [state, setState] = useState<State | null>(null)
+  const latest = useRef<State | null>(null)
+  const saves = useRef(Promise.resolve())
+  const [storageError, setStorageError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [calendarTarget, setCalendarTarget] = useState<CalendarEntry | null>(null)
+  const [editorTarget, setEditorTarget] = useState<{ itemId: string; date: string } | null>(null)
+  const [confirmation, setConfirmation] = useState<{ title: string; detail: string; action: () => void } | null>(null)
+  const [install, setInstall] = useState<InstallEvent | null>(null)
+  const [showInstall, setShowInstall] = useState(false)
+  const [standalone, setStandalone] = useState(() => matchMedia('(display-mode: standalone)').matches)
+
+  useEffect(() => {
+    localRepository.load().then(saved => {
+      const initial = saved ?? emptyState
+      const date = dateKey(new Date())
+      const prepared = migrateWeeklyTemplate(installContent(initial, date), date)
+      latest.current = prepared
+      setState(prepared)
+      if (initial !== prepared) {
+        saves.current = localRepository.save(prepared).catch(() => setStorageError('No se pudo guardar el plan inicial.'))
+      }
+    }).catch(() => setStorageError('No se pudieron leer los datos locales. Recarga para volver a intentar.'))
+    const onHash = () => {
+      const targetPage = currentPage()
+      setPage(targetPage)
+      if (targetPage !== 'editor') setEditorTarget(null)
+      if (targetPage !== 'tasks' && targetPage !== 'academy') setCalendarTarget(null)
+    }
+    const onInstallPrompt = (event: Event) => {
+      event.preventDefault()
+      setInstall(event as InstallEvent)
+    }
+    const onInstalled = () => {
+      setInstall(null)
+      setStandalone(true)
+    }
+    window.addEventListener('hashchange', onHash)
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  function update(transform: (previous: State) => State) {
+    if (!latest.current) return
+    const next = transform(latest.current)
+    latest.current = next
+    setState(next)
+    saves.current = saves.current.then(() => localRepository.save(next)).then(() => {
+      setStorageError('')
+    }).catch(() => setStorageError('No se guardaron los últimos cambios. Revisa el almacenamiento del navegador.'))
+  }
+
+  function ask(title: string, detail: string, action: () => void) {
+    setConfirmation({ title, detail, action })
+  }
+
+  function openCalendarEntry(entry: CalendarEntry) {
+    if (entry.system === 'routine') {
+      setEditorTarget({ itemId: entry.itemId, date: entry.date })
+      location.hash = 'editor'
+      return
+    }
+    setCalendarTarget(entry)
+    location.hash = entry.system === 'task' ? 'tasks' : 'academy'
+  }
+
+  function exportData() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(latest.current, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `lillo-life-${today}.json`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  async function restoreData(file: File) {
+    try {
+      const incoming = readBackup(await file.text())
+      ask('¿Restaurar este respaldo?', 'Se reemplazarán los datos locales actuales por los del archivo. Exporta primero si quieres conservar una copia de los datos actuales.', () => {
+        update(() => migrateWeeklyTemplate(installContent(incoming, today), today))
+        setNotice('Respaldo restaurado.')
+      })
+    } catch {
+      setNotice('El archivo no es un respaldo válido de Lillo Life.')
+    }
+  }
+
+  function selectWeek(key: string) {
+    setChosenWeek(key === currentWeek ? null : key)
+    setChosenDay(key === currentWeek ? null : key)
+  }
+
+  function openWeekly() {
+    selectWeek(currentWeek)
+    location.hash = 'weekly'
+  }
+
+  async function installApp() {
+    if (!install) {
+      setShowInstall(true)
+      return
+    }
+    try {
+      await install.prompt()
+      await install.userChoice
+    } catch {
+      setShowInstall(true)
+    } finally {
+      setInstall(null)
+    }
+  }
+
+  if (!state) return <main className="boot" role={storageError ? 'alert' : 'status'}>{storageError || 'Cargando Lillo Life…'}</main>
+
+  const records = state.records ?? []
+  const xp = state.activity.reduce((sum, event) => sum + event.xp, 0) + records.reduce((sum, event) => sum + event.xp, 0)
+  const level = Math.floor(xp / levelSize) + 1
+  const todayMissions = datedMissions(state, today)
+  const plan = templateFor(state, dateKey(addDays(parseDate(week), 6)), missionsFor(state, week))
+  const routine = state.routine ?? freshRoutine()
+  const weeklyMissions = datedMissions(state, week, true, day)
+  const dayMissions = datedMissions(state, day)
+  const countedToday = todayMissions.filter(mission => !mission.optional)
+  const completedToday = countedToday.filter(mission => mission.stages.every(stage =>
+    state.activity.some(entry => isOccurrence(entry, mission, currentWeek, today) && entry.stageId === stage.id)))
+  const todaysHabits = todayMissions.filter(mission => mission.category === 'habit')
+  const weekProgress = state.activity.filter(entry => entry.week === currentWeek)
+  const weekXp = weekProgress.reduce((sum, entry) => sum + entry.xp, 0) + records.reduce((sum, record) =>
+    sum + (weekKey(parseDate(record.date)) === currentWeek ? record.xp : 0), 0)
+  const history = [...state.activity, ...records].sort((first, second) => second.at.localeCompare(first.at))
+  const todayAgenda = calendarEntries(state, currentWeek).filter(entry => entry.date === today && entry.system !== 'routine')
+  const selectedAgenda = calendarEntries(state, week).filter(entry => entry.date === day && entry.system !== 'routine')
+  const studyNodes = state.academy ?? []
+  const pendingStudy = studyNodes.filter(node => node.kind === 'session' && !node.date && !isArchived(studyNodes, node) &&
+    !findRecord(state, 'academy', node.id, 'session'))
+  const weekDays = Array.from({ length: 7 }, (_, index) => dateKey(addDays(parseDate(week), index)))
+  const dayHabits = dayMissions.filter(mission => mission.category === 'habit')
+  const habitDates = weekDays.flatMap(date => datedMissions(state, date).filter(mission => mission.category === 'habit')
+    .map(mission => ({ mission, date })))
+  const habitTotal = habitDates.length
+  const habitProgress = new Map<string, number>()
+  for (const { mission, date } of habitDates) {
+    if (mission.stages.every(stage => state.activity.some(entry =>
+      isOccurrence(entry, mission, week, date) && entry.stageId === stage.id))) {
+      habitProgress.set(mission.id, (habitProgress.get(mission.id) ?? 0) + 1)
+    }
+  }
+  const habitDone = [...habitProgress.values()].reduce((sum, count) => sum + count, 0)
+
+  function renderAgenda(entries: CalendarEntry[], title: string) {
+    return entries.length > 0 && <section className="calendar-day"><h2>{title}</h2>{entries.map(entry =>
+      <button key={entry.key} className={`calendar-entry source-${entry.system}`} onClick={() => openCalendarEntry(entry)}>
+        <span><strong>{entry.title}</strong><small>{entry.time && entry.time + ' · '}{entry.minutes ? entry.minutes + ' min · ' : ''}{entry.category === 'driving' ? 'Conducción' : systemLabels[entry.system]}</small></span>
+        <span className="entry-status">{entry.done ? 'Completada' : 'Pendiente'}</span>
+      </button>)}</section>
+  }
+  const nextWeek = weekKey(addDays(parseDate(week), 7))
+
+  function renderMissions(missions: Mission[], key: string, period: string, showHabitProgress = false) {
+    return missions.length ? <div className="mission-list">{missions.map(mission => (
+      <MissionCard key={mission.id + period} mission={mission} habitDays={showHabitProgress ? (habitProgress.get(mission.id) ?? 0) : undefined} activity={state!.activity.filter(entry =>
+        isOccurrence(entry, mission, key, period))}
+        onToggle={(stage, index) => update(previous => toggleStage(previous, mission, stage, index, key, period))} />
+    ))}</div> : <Empty text="Todavía no hay misiones en este plan." action={<a className="button secondary" href="#editor">Editar semana <ArrowRight size={16} /></a>} />
+  }
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <a href="#home" className="brand"><span className="brand-icon"><TreePalm size={24} /></span><span>LILLO <em>LIFE</em><small>MISSION TRACKER</small></span></a>
+        <nav aria-label="Navegación principal">
+          {tabs.map(({ key, label, icon: Icon }) => <a key={key} href={`#${key}`} aria-current={page === key || (page === 'editor' && key === 'weekly') ? 'page' : undefined}><Icon size={19} /><span>{label}</span></a>)}
+        </nav>
+        <div className="sidebar-bottom">
+          {!standalone && <button className="install" onClick={installApp}><ArrowDownToLine size={17} /> Instalar app</button>}
+          <span className="local"><i /> Guardado local</span>
+        </div>
+      </aside>
+      <main className="workspace">
+        <header className="topbar">
+          <span className="top-date"><CalendarDays size={16} />{dateLabel(parseDate(today), { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+          <span className="level-chip"><Zap size={15} /> Nivel {level}</span>
+          {!standalone && <button className="icon-button mobile-install" onClick={installApp} aria-label="Instalar app"><ArrowDownToLine size={18} /></button>}
+        </header>
+        {storageError && <p role="alert" className="error">{storageError}</p>}
+        {page === 'home' && <>
+          <section className="hero">
+            <div className="hero-art" aria-hidden="true">
+              <div className="sun" /><div className="horizon" />
+              <TreePalm className="palm one" strokeWidth={1.2} /><TreePalm className="palm two" strokeWidth={1.2} />
+            </div>
+            <div className="hero-content">
+              <span className="hero-label"><Sparkles size={15} /> TU TABLERO PERSONAL</span>
+              <h1>Lillo <em>Life</em></h1>
+              <p>Completa misiones, gana XP y sube de nivel.</p>
+              <button className="button primary" onClick={openWeekly}>Ver mi semana <ArrowRight size={17} /></button>
+            </div>
+          </section>
+          <section className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
+            <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
+            <Stat icon={<Target size={20} />} tone="blue" label="MISIONES DE HOY" value={`${completedToday.length} / ${countedToday.length}`} detail="Misiones completadas" />
+            <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
+          </section>
+          <section aria-labelledby="today-title">
+            <div className="section-heading"><div><h2 id="today-title">Misiones de hoy</h2><p>Marca las etapas que completes.</p></div><a className="text-link" href="#editor">Editar semana <ArrowRight size={16} /></a></div>
+            {renderMissions(todayMissions.filter(mission => mission.category !== 'habit'), currentWeek, today)}
+          </section>
+          {todaysHabits.length > 0 && <section aria-labelledby="today-habits">
+            <div className="section-heading"><div><h2 id="today-habits">Hábitos de hoy</h2>
+              <p>{completedToday.filter(mission => mission.category === 'habit').length} de {todaysHabits.length} completados</p></div></div>
+            {renderMissions(todaysHabits, currentWeek, today)}
+          </section>}
+          {renderAgenda(todayAgenda, 'Agenda de hoy')}
+        </>}
+        {page === 'weekly' && <>
+          <div className="page-heading editor-heading"><div><h1>Mi semana</h1><p>Consulta el plan y registra tu avance.</p></div>
+            <button className="button primary" onClick={() => { location.hash = 'editor' }}>Editar semana</button></div>
+          <WeekPicker week={week} select={selectWeek} />
+          <div className="week-days" aria-label="Días de la semana">
+            {Array.from({ length: 7 }, (_, index) => addDays(parseDate(week), index)).map(date => {
+              const key = dateKey(date)
+              return <button key={key} aria-pressed={day === key} onClick={() => setChosenDay(key)}><span>{dateLabel(date, { weekday: 'short' })}</span><strong>{date.getDate()}</strong></button>
+            })}
+          </div>
+          <section><div className="section-heading"><div><h2>Misiones semanales</h2><p>Progreso compartido durante toda la semana.</p></div></div>
+            {renderMissions(weeklyMissions, week, week)}
+          </section>
+          <section><div className="section-heading"><h2>Misiones del día · {dateLabel(parseDate(day), { weekday: 'long', day: 'numeric' })}</h2></div>
+            {renderMissions(dayMissions.filter(mission => mission.category !== 'habit'), week, day)}
+          </section>
+          {dayHabits.length > 0 && <section aria-labelledby="weekly-habits">
+            <div className="section-heading"><div><h2 id="weekly-habits">Hábitos</h2>
+              <p>{habitDone} de {habitTotal} hábitos completados esta semana</p></div></div>
+            <div className="progress-line"><progress aria-label="Hábitos completados esta semana" value={habitDone} max={habitTotal} /></div>
+            {renderMissions(dayHabits, week, day, true)}
+          </section>}
+          {renderAgenda(selectedAgenda, 'Agenda del día')}
+          {pendingStudy.length > 0 && <details className="study-node"><summary>Sesiones de Academy sin fecha</summary>
+            <div className="mission-list">{pendingStudy.map(node => <button className="calendar-entry source-academy" key={node.id}
+              onClick={() => openCalendarEntry({
+                key: node.id, itemId: node.id, title: node.title, date: day, time: node.time,
+                minutes: node.minutes, category: 'study', system: 'academy', done: false,
+              })}>{node.title} · Agendar</button>)}</div>
+          </details>}
+          <div className="actions">
+            <button className="button secondary" onClick={() => {
+              if (Object.hasOwn(routine.overrides, nextWeek) || Object.hasOwn(state.weeks, nextWeek) || state.activity.some(entry => entry.week === nextWeek)) {
+                setNotice('La semana siguiente ya tiene un plan propio o progreso registrado.')
+                return
+              }
+              update(previous => ({ ...previous, routine: { ...(previous.routine ?? freshRoutine()),
+                overrides: { ...previous.routine?.overrides, [nextWeek]: structuredClone(plan) },
+              } }))
+              selectWeek(nextWeek)
+              setNotice('Semana duplicada. Las misiones comienzan desde cero.')
+            }}><Copy size={16} /> Duplicar a la próxima semana</button>
+            <button className="button danger" onClick={() => setConfirmation({
+              title: '¿Reiniciar el progreso de esta semana?',
+              detail: 'Se borrarán las etapas y el XP de la rutina de esta semana. Se conservarán el plan, los hábitos, las tareas y el historial de Academy.',
+              action: () => {
+                update(previous => ({ ...previous, activity: previous.activity.filter(entry => entry.week !== week || entry.category === 'habit' ||
+                  retiredMission({ id: entry.missionId, title: entry.title }) || habitDates.some(({ mission }) => mission.id === entry.missionId)) }))
+                setNotice('Progreso de la semana reiniciado.')
+              },
+            })}><RotateCcw size={16} /> Reiniciar progreso</button>
+          </div>
+        </>}
+        {page === 'editor' && <WeeklyEditor key={editorTarget ? editorTarget.itemId + editorTarget.date : 'weekly-template'}
+          state={state} today={today} target={editorTarget} clear={() => setEditorTarget(null)} update={update} notify={setNotice} />}
+        {page === 'tasks' && <TaskView state={state} today={today} target={calendarTarget} update={update} notify={setNotice} clear={() => setCalendarTarget(null)} />}
+        {page === 'academy' && <AcademyView state={state} today={today} target={calendarTarget} update={update} ask={ask} notify={setNotice} clear={() => setCalendarTarget(null)} />}
+        {page === 'calendar' && <>
+          <div className="page-heading"><h1>Calendario</h1></div>
+          <WeekPicker week={week} select={selectWeek} />
+          <CalendarView state={state} week={week} open={openCalendarEntry} />
+        </>}
+        {page === 'backup' && <>
+          <div className="page-heading"><h1>Datos</h1><p>Guarda o restaura tus planes, historial y XP en un archivo JSON.</p></div>
+          <div className="actions"><button className="button primary" onClick={exportData}><ArrowDownToLine size={17} /> Exportar JSON</button>
+            <label className="button secondary file-button">Restaurar JSON<input type="file" accept=".json,application/json" onChange={event => {
+              const file = event.target.files?.[0]
+              if (file) void restoreData(file)
+              event.target.value = ''
+            }} /></label>
+          </div>
+          <CloudBackups getState={() => latest.current ?? state} confirm={ask}
+            restore={incoming => update(() => migrateWeeklyTemplate(installContent(incoming, today), today))} />
+        </>}
+        {page === 'history' && <>
+          <div className="page-heading"><h1>History</h1><p>Consulta las etapas completadas y el XP ganado.</p></div>
+          {history.length ? <ol className="activity-list">{history.map(entry => (
+            <li className="mission editor-row" key={entry.id}><span className="mission-icon wellness"><Check size={20} /></span>
+              <div className="mission-copy"><h3>{entry.title}</h3><p>{'system' in entry
+                ? `${systemLabels[entry.system]} · ${entry.date}${entry.minutes ? ` · ${entry.minutes} min` : ''}`
+                : `${entry.stage} · ${entry.frequency === 'weekly' ? weekLabel(entry.week) : dateLabel(parseDate(entry.period), { day: 'numeric', month: 'short', year: 'numeric' })}`}</p>
+                {'system' in entry && entry.topics?.length ? <p>{entry.topics.join(' · ')}</p> : null}
+                {'system' in entry && entry.notes && <p className="preserve-lines">{entry.notes}</p>}</div>
+              {entry.xp > 0 && <span className="xp">+{entry.xp} XP</span>}
+            </li>
+          ))}</ol> : <Empty text="Tus actividades completadas aparecerán aquí." action={<a className="button secondary" href="#home">Ver misiones <ArrowRight size={16} /></a>} />}
+        </>}
+      </main>
+      {confirmation && <Modal title={confirmation.title} onClose={() => setConfirmation(null)}>
+        <p>{confirmation.detail}</p>
+        <div className="actions"><button className="button secondary" onClick={() => setConfirmation(null)}>Cancelar</button><button className="button danger" onClick={() => {
+          confirmation.action()
+          setConfirmation(null)
+        }}>Confirmar</button></div>
+      </Modal>}
+      {showInstall && <Modal title="Instalar Lillo Life" onClose={() => setShowInstall(false)}>
+        <p>En Android, abre Lillo Life en Chrome desde una dirección HTTPS. En el menú de Chrome, elige «Añadir a pantalla principal» o «Instalar aplicación».</p>
+      </Modal>}
+      <div aria-live="polite" className={notice ? 'toast' : 'sr-only'}>{notice}</div>
+    </div>
+  )
+}
+
+function WeekPicker({ week, select }: { week: string; select: (week: string) => void }) {
+  return <div className="week-picker">
+    <button className="icon-button" aria-label="Semana anterior" onClick={() => select(dateKey(addDays(parseDate(week), -7)))}><ChevronLeft size={19} /></button>
+    <span><CalendarDays size={17} /> {weekLabel(week)}</span>
+    <button className="icon-button" aria-label="Semana siguiente" onClick={() => select(dateKey(addDays(parseDate(week), 7)))}><ChevronRight size={19} /></button>
+  </div>
+}
+
+function Stat({ icon, tone, label, value, detail }: { icon: ReactNode; tone: string; label: string; value: string | number; detail: string }) {
+  return <div className="stat"><span className={`stat-icon ${tone}`}>{icon}</span><div><span className="stat-label">{label}</span><strong>{value}</strong><small>{detail}</small></div></div>
+}
+
+function MissionCard({ mission, activity, onToggle, habitDays }: {
+  mission: Mission
+  activity: Activity[]
+  habitDays?: number
+  onToggle: (stage: Mission['stages'][number], index: number) => void
+}) {
+  const completed = new Map(activity.map(entry => [entry.stageId, entry]))
+  const count = mission.stages.filter(stage => completed.has(stage.id)).length
+  const Icon = categoryIcons[mission.category]
+  return <article className="mission">
+    <div className="mission-head">
+      <span className={`mission-icon ${mission.category}`}><Icon size={21} /></span>
+      <div className="mission-copy"><h3>{mission.title}</h3><p>{mission.description || categories[mission.category]}{mission.optional && ' · Opcional'}</p>
+        {(mission.time || mission.minutes) && <p>{[mission.time, mission.minutes ? `${mission.minutes} min` : ''].filter(Boolean).join(' · ')}</p>}
+        {mission.frequency === 'scheduled' && <p className="schedule-label">{scheduleLabel(mission)} · XP al completar todas las etapas</p>}
+        {habitDays !== undefined && <p className="schedule-label">{habitDays} de 7 días esta semana</p>}
+      </div>
+      <span className="xp"><Zap size={13} /> {mission.xp} XP</span>
+    </div>
+    <div className="progress-line"><progress aria-label={`Etapas de ${mission.title}`} value={count} max={mission.stages.length} /><span>{count}/{mission.stages.length}</span></div>
+    <div className="stages">
+      {mission.stages.map((stage, index) => <label className="stage" key={stage.id}>
+        <input type="checkbox" checked={completed.has(stage.id)}
+          disabled={completed.has(stage.id) && (mission.category === 'habit' || completed.get(stage.id)?.category === 'habit')}
+          onChange={() => onToggle(stage, index)} />
+        <span>{stage.label}</span>{mission.frequency !== 'scheduled' && <small>+{completed.get(stage.id)?.xp ?? stageXp(mission, index)} XP</small>}
+      </label>)}
+    </div>
+  </article>
+}
+
+function Empty({ text, action }: { text: string; action?: ReactNode }) {
+  return <div className="empty"><Target size={26} /><p>{text}</p>{action}</div>
+}

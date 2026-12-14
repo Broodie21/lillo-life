@@ -1,0 +1,92 @@
+.filters, .planning-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  align-items: end;
+  gap: 9px;
+}
+.filters { margin: 16px 0; }
+.filters label { display: grid; gap: 5px; font-size: 13px; font-weight: 750; }
+.filters select {
+  min-height: 41px;
+  width: 100%;
+  padding: 7px 10px;
+  color: #fff1de;
+  background: #211735;
+  border: 1px solid #53426c;
+  border-radius: 9px;
+}
+.source-routine { --source: var(--pink); }
+.source-task { --source: var(--blue); }
+.source-academy { --source: var(--lavender); }
+.calendar-day { margin: 20px 0; }
+.calendar-day h2 { margin-bottom: 8px; font-size: 18px; text-transform: capitalize; }
+.calendar-entry {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 9px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-top: 5px;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--source);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+}
+.calendar-entry:hover { border-color: var(--source); }
+.calendar-entry strong, .calendar-entry small { display: block; overflow-wrap: anywhere; }
+.calendar-entry small { color: var(--source); font-size: 12px; }
+.entry-status { display: inline-flex; gap: 3px; align-items: center; color: #fff1de; font-size: 11px; }
+.study-tree { display: grid; gap: 7px; }
+.study-node {
+  margin-top: 7px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #201632;
+}
+.study-node summary { color: var(--lavender); font-size: 14px; font-weight: 700; }
+.study-node > label, .study-node .planning-fields { margin-top: 8px; }
+.study-row { display: flex; align-items: center; gap: 7px; }
+.study-children { padding-inline-start: clamp(4px, 1.2vw, 12px); }
+.study-children .actions { margin-top: 10px; }
+.scope-switch { margin-bottom: 13px; }
+.scope-switch button[aria-pressed="true"] { color: #2b163f; background: var(--pink); }
+.preserve-lines { white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-button { position: relative; cursor: pointer; }
+.file-button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file-button:focus-within { outline: 2px solid var(--blue); outline-offset: 4px; }
+@media (max-width: 720px) {
+  .sidebar nav a { min-height: 42px; gap: 2px; padding-block: 4px; }
+  .sidebar nav a svg { width: 16px; height: 16px; }
+  .shell .workspace { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+  .shell .toast { bottom: calc(97px + env(safe-area-inset-bottom)); }
+}
+.mission-icon.habit { background: #48264e; color: var(--pink); }
+.mission-icon.relationship { background: #382758; color: var(--lavender); }
+.mission-icon.errands { background: #203b55; color: var(--blue); }
+.mission-form .mission-option { display: flex; align-items: center; gap: 8px; }
+.mission-form .mission-option input { width: 16px; height: 16px; accent-color: var(--pink); }
+.stage input:checked:disabled { opacity: 1; }
+.study-progress { margin: 8px 0; color: var(--lavender); font-size: 12px; }
+.template-days { margin-bottom: 20px; }
+.template-days .template-day { min-height: 44px; }
+.template-day .short-day { display: none; }
+.filters input[type="date"] { min-height: 41px; padding: 7px 10px; background: #211735; border: 1px solid #53426c; border-radius: 9px; }
+.template-extra { margin-top: 18px; }
+.template-extra .mission-list { margin-top: 10px; }
+.template-row { border-inline-start: 3px solid var(--source); }
+.template-row .row-actions { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .template-days { gap: 4px; }
+  .template-day .full-day { display: none; }
+  .template-day .short-day { display: inline; }
+  .template-row .row-actions { justify-content: flex-end; }
+}
+.academy-current { margin-bottom: 22px; }
+.academy-current .section-heading, .academy-session .section-heading { margin-top: 4px; }
+.academy-current progress { margin-top: 10px; }
+.academy-session h3 { font-weight: 800; }
+.academy-practice { margin-top: 8px; display: grid; gap: 5px; }
+.academy-practice li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
