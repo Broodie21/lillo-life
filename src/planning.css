@@ -95,3 +95,14 @@
 .linked-activity h3 { font-weight: 750; }
 .linked-activity p, .sleep-panel [role="status"] { color: var(--muted); font-size: 13px; }
 .sleep-panel .planning-fields input { min-width: 0; }
+.home-section { margin-block: 12px; padding: clamp(10px, 3vw, 18px); border: 1px solid var(--line); border-radius: 15px; background: #1c142d; min-width: 0; }
+.home-section > summary { min-height: 44px; padding-block: 9px; cursor: pointer; font-weight: 800; color: var(--lavender); }
+.home-section > summary small { margin-left: 6px; color: var(--muted); }
+.home-section .stats { margin-bottom: 0; }
+.home-group, .home-sleep { margin-block: 12px; }
+.home-group > h3, .home-sleep > h3 { margin: 0 0 8px; font-size: 14px; font-weight: 800; }
+.home-section .stage { min-height: 44px; }
+.home-add { margin: 0 0 12px; }
+.care-form { margin-top: 14px; }
+.home-section .calendar-entry { min-width: 0; }
+.home-section .calendar-entry strong { overflow-wrap: anywhere; }

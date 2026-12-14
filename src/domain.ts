@@ -1,10 +1,11 @@
 import type { PlanningRecord, Routine, StudyNode, Task } from './planning'
-import { displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
+import { careSlotForTitle, displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
 import type { MovementType, SleepData } from './lifestyle'
+import type { CareSetting, CareSlot, HomeGroup } from './homePlan'
 
 export type Frequency = 'daily' | 'weekly' | 'scheduled'
 export const weekdays = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const
-export type Category = 'movement' | 'focus' | 'wellness' | 'habit' | 'relationship' | 'errands' | 'leisure'
+export type Category = 'movement' | 'focus' | 'wellness' | 'habit' | 'relationship' | 'errands' | 'leisure' | 'development' | 'recovery' | 'care'
 export type Stage = { id: string; label: string }
 export type Mission = {
   id: string
@@ -46,6 +47,8 @@ export type State = {
   content?: string[]
   movementTypes?: Record<string, MovementType>
   sleep?: SleepData
+  care?: Partial<Record<CareSlot, CareSetting>>
+  homeLabels?: Partial<Record<HomeGroup, string>>
 }
 
 export const id = () => globalThis.crypto?.randomUUID?.() ??
@@ -99,6 +102,9 @@ export const categories: Record<Category, string> = {
   relationship: 'Relaciones',
   errands: 'Asuntos personales',
   leisure: 'Gaming & Free Time',
+  development: 'Desarrollo personal',
+  recovery: 'Descanso y recuperación',
+  care: 'Cuidado diario',
 }
 
 const starter: Mission[] = [
@@ -112,7 +118,7 @@ export function retiredMission(mission: Pick<Mission, 'id' | 'title'>) {
 }
 
 function activePlan(missions: Mission[]) {
-  const active = missions.filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission))
+  const active = missions.filter(mission => !retiredMission(mission) && !isSleepCheckbox(mission) && !careSlotForTitle(mission.title))
   const movement = active.find(mission => mission.id === 'move') ?? active.find(isDailyMovement)
   return active.filter(mission => !isDailyMovement(mission) || mission === movement).map(displayMission)
 }

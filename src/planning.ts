@@ -9,7 +9,7 @@ const date = z.iso.date()
 const time = z.union([z.literal(''), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)])
 const text = z.string()
 const xp = z.number().int().min(0).max(10000)
-const category = z.enum(['movement', 'focus', 'wellness', 'habit', 'relationship', 'errands', 'leisure'])
+const category = z.enum(['movement', 'focus', 'wellness', 'habit', 'relationship', 'errands', 'leisure', 'development', 'recovery', 'care'])
 const frequency = z.enum(['daily', 'weekly', 'scheduled'])
 const stage = z.object({ id: text, label: text })
 const mission = z.object({
@@ -17,9 +17,9 @@ const mission = z.object({
   stages: z.array(stage).min(1), optional: z.boolean().optional(), time: time.optional(), minutes: z.number().int().min(0).max(1440).optional(), weekdays: z.array(z.number().int().min(0).max(6)).optional(),
 })
 const task = z.object({
-  id: text, title: text, description: text, notes: text, date, time,
+  id: text, title: text, description: text, notes: text, date, time, minutes: z.number().int().min(0).max(1440).optional(),
   category, priority: z.enum(['low', 'normal', 'high']), xp,
-  repeat: z.enum(['none', 'weekly']), archived: z.boolean(),
+  repeat: z.enum(['none', 'daily', 'weekly']), archived: z.boolean(),
   stages: z.array(stage),
   moves: z.record(text, z.object({ date, time })),
   checks: z.record(text, z.array(text)),
@@ -70,6 +70,10 @@ export const routineImportSchema = z.object({
 }).refine(value => new Set(value.missions.map(item => item.id)).size === value.missions.length &&
   new Set((value.driving ?? []).map(item => item.id)).size === (value.driving ?? []).length)
 
+const careSetting = z.object({
+  title: z.string().min(1).max(100), reminder: time, status: z.enum(['active', 'paused', 'archived']),
+})
+
 export const backupSchema = z.object({
   version: z.literal(1),
   weeks: z.record(date, z.array(mission)),
@@ -82,6 +86,8 @@ export const backupSchema = z.object({
   academy: z.array(studyNode).optional(),
   records: z.array(record).optional(),
   content: z.array(text).optional(),
+  care: z.object({ morning: careSetting.optional(), afternoon: careSetting.optional() }).optional(),
+  homeLabels: z.object({ development: text.optional(), fitness: text.optional(), leisure: text.optional(), recovery: text.optional() }).optional(),
   movementTypes: z.record(date, z.enum(['walking', 'gym', 'cycling', 'mobility', 'other'])).optional(),
   sleep: z.object({
     schedule: z.object({ routine: time, sleep: time, wake: time }),
@@ -173,11 +179,11 @@ function calendarDayNumber(day: string) {
   return Date.UTC(year, month - 1, date) / 86400000
 }
 
-function weeklyDates(start: string, time: string, moves: Record<string, { date: string; time: string }>, first: string, last: string) {
+function weeklyDates(start: string, time: string, moves: Record<string, { date: string; time: string }>, first: string, last: string, interval = 7) {
   if (!start) return []
   const occurrences = new Map<string, { date: string; time: string }>()
-  const offset = Math.max(0, Math.ceil((calendarDayNumber(first) - calendarDayNumber(start)) / 7) * 7)
-  for (let day = addDays(parseDate(start), offset); dateKey(day) <= last; day = addDays(day, 7)) {
+  const offset = Math.max(0, Math.ceil((calendarDayNumber(first) - calendarDayNumber(start)) / interval) * interval)
+  for (let day = addDays(parseDate(start), offset); dateKey(day) <= last; day = addDays(day, interval)) {
     const key = dateKey(day)
     occurrences.set(key, { date: key, time })
   }
@@ -186,7 +192,7 @@ function weeklyDates(start: string, time: string, moves: Record<string, { date: 
 }
 
 export function taskDates(task: Task, first: string, last: string) {
-  if (task.repeat === 'weekly') return weeklyDates(task.date, task.time, task.moves, first, last)
+  if (task.repeat !== 'none') return weeklyDates(task.date, task.time, task.moves, first, last, task.repeat === 'daily' ? 1 : 7)
   return task.date >= first && task.date <= last ? [{ key: 'once', date: task.date, time: task.time }] : []
 }
 
@@ -248,7 +254,7 @@ export function calendarEntries(state: State, week: string): CalendarEntry[] {
     if (task.archived) continue
     for (const slot of taskDates(task, week, last)) {
       if (findRecord(state, 'task', task.id, slot.key)) continue
-      entries.push({ ...slot, key: task.id + slot.key, itemId: task.id, title: task.title,
+      entries.push({ ...slot, key: task.id + slot.key, itemId: task.id, title: task.title, minutes: task.minutes,
         system: 'task', category: task.category, done: false, occurrence: slot.key, detail: 'Prioridad ' + priorities[task.priority].toLowerCase() })
     }
   }
@@ -283,7 +289,7 @@ export function calendarEntries(state: State, week: string): CalendarEntry[] {
     if (day < week || day > last) continue
     const category = session ? studyCategory(session) : entry.programId === drivingProgramId ? 'driving' : 'study'
     entries.push({ key: entry.id, itemId: entry.itemId, title: entry.title,
-      date: day, time: entry.time ?? '', minutes: entry.plannedMinutes ?? session?.minutes,
+      date: day, time: entry.time ?? '', minutes: entry.plannedMinutes ?? session?.minutes ?? task?.minutes,
       system: entry.system, category: entry.system === 'academy' ? category : entry.category ?? task?.category ?? 'focus',
       done: true, occurrence: entry.occurrence })
   }

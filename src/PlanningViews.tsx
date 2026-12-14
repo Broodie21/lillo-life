@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Archive, CalendarDays, Check, ChevronDown, ChevronUp, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
 import { addDays, categories, dateKey, dateLabel, id, parseDate, weekKey, weekLabel } from './domain'
+import { homeGroups } from './homePlan'
 import type { State, Stage } from './domain'
 import Modal from './Modal'
 import { softwareProgramId, softwareTitle } from './curriculum'
@@ -54,8 +55,8 @@ function Heading({ title, action, onClick }: { title: string; action: string; on
   return <div className="page-heading editor-heading"><h1>{title}</h1><button className="button primary" onClick={onClick}><Plus size={17} /> {action}</button></div>
 }
 
-export function TaskView({ state, today, target, update, notify, clear }: {
-  state: State; today: string; target: Target | null; update: Update; notify: (message: string) => void; clear: () => void
+export function TaskView({ state, today, target, update, notify, clear, ask, dashboard = false }: {
+  state: State; today: string; target: Target | null; update: Update; notify: (message: string) => void; clear: () => void; ask?: Ask; dashboard?: boolean
 }) {
   const tasks = state.tasks ?? []
   const [draft, setDraft] = useState<Task | null>(null)
@@ -75,47 +76,61 @@ export function TaskView({ state, today, target, update, notify, clear }: {
     const done = oneOff && findRecord(state, 'task', task.id, 'once')
     return <article className="mission editor-row source-task" key={task.id}>
       <span className="mission-icon focus"><CalendarDays size={19} /></span>
-      <div className="mission-copy"><h3>{task.title}</h3><p>{done ? 'Completada' : task.repeat === 'weekly' ? 'Cada semana' : 'Fecha fija'} · {next?.date ?? task.date} · Prioridad {priorities[task.priority].toLowerCase()}</p></div>
+      <div className="mission-copy"><h3>{task.title}</h3><p>{done ? 'Completada' : task.repeat === 'weekly' ? 'Cada semana' : task.repeat === 'daily' ? 'Cada día' : 'Fecha fija'} · {next?.date ?? task.date} · Prioridad {priorities[task.priority].toLowerCase()}</p></div>
       <button className="button secondary" onClick={() => setDetail({ itemId: task.id,
         occurrence: oneOff ? 'once' : next?.key ?? task.date, date: next?.date ?? task.date })}>Abrir</button>
     </article>
   }
   return <>
+    {dashboard ? <div className="actions home-add"><button className="button primary" onClick={() => setDraft(newTask(today))}><Plus size={17} /> Nueva actividad</button></div> : <>
     <Heading title="Tareas con fecha" action="Nueva tarea" onClick={() => setDraft(newTask(today))} />
     <div className="mission-list">{tasks.filter(item => !item.archived).map(row)}</div>
     {!tasks.some(item => !item.archived) && <p className="empty">Las tareas con fecha aparecerán aquí.</p>}
     {tasks.some(item => item.archived) && <details className="study-node" open={showArchived} onToggle={event => setShowArchived(event.currentTarget.open)}><summary>Archivadas</summary>
       <div className="mission-list">{tasks.filter(item => item.archived).map(row)}</div>
-    </details>}
+    </details>}</>}
     {active && task && !draft && <TaskDetails task={task} target={active} state={state} update={update} save={save}
+      remove={ask && (() => {
+        close()
+        ask('¿Eliminar esta actividad?', 'La actividad y su programación se quitarán del plan. Sus registros completados se conservan.', () =>
+          update(previous => ({ ...previous, tasks: previous.tasks?.filter(item => item.id !== task.id) })))
+      })}
       edit={() => { setDraft(task); close() }} close={close} />}
     {active && !task && <Modal title="Registro de tarea" onClose={close}><p>La tarea original ya no está disponible. Su registro se conserva en History.</p></Modal>}
     {draft && <Modal title={tasks.some(item => item.id === draft.id) ? 'Editar tarea' : 'Nueva tarea'} onClose={() => setDraft(null)}>
-      <TaskForm task={draft} onSave={item => { save(item); setDraft(null); notify('Tarea guardada.') }} />
+      <TaskForm task={draft} dashboard={dashboard} repeatLocked={state.records?.some(record => record.system === 'task' && record.itemId === draft.id)}
+        onSave={item => { save(item); setDraft(null); notify('Tarea guardada.') }} />
     </Modal>}
   </>
 }
 
-function TaskForm({ task, onSave }: { task: Task; onSave: (task: Task) => void }) {
+function TaskForm({ task, dashboard, repeatLocked, onSave }: {
+  task: Task; dashboard: boolean; repeatLocked?: boolean; onSave: (task: Task) => void
+}) {
   const [form, setForm] = useState(task)
   function submit(event: FormEvent) {
     event.preventDefault()
     const name = form.title.trim()
     if (!name || form.stages.some(stage => !stage.label.trim())) return
-    onSave({ ...form, title: name, stages: form.stages.map(stage => ({ ...stage, label: stage.label.trim() })) })
+    onSave({ ...form, xp: form.category === 'leisure' ? 0 : form.xp, title: name, stages: form.stages.map(stage => ({ ...stage, label: stage.label.trim() })) })
   }
   return <form className="mission-form" onSubmit={submit}>
     <label>Nombre<input required pattern=".*\S.*" value={form.title} onChange={event => setForm({ ...form, title: event.target.value })} /></label>
     <div className="planning-fields">
       <label>Fecha<input type="date" required value={form.date} onChange={event => setForm({ ...form, date: event.target.value })} /></label>
       <label>Hora<input type="time" value={form.time} onChange={event => setForm({ ...form, time: event.target.value })} /></label>
+      <label>Duración en minutos<input type="number" min="0" max="1440" value={form.minutes ?? ''} onChange={event =>
+        setForm({ ...form, minutes: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label>
       <label>Prioridad<select value={form.priority} onChange={event => setForm({ ...form, priority: event.target.value as Task['priority'] })}>{Object.entries(priorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>
     <label>Descripción<textarea rows={2} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} /></label>
-    <details className="study-node"><summary>Repetición, categoría, XP y notas</summary>
+    <label>Categoría<select value={form.category} onChange={event => setForm({ ...form, category: event.target.value as Task['category'] })}>
+      {Object.entries({ ...categories, movement: homeGroups.fitness, leisure: homeGroups.leisure }).filter(([key]) => key !== 'care').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select></label>
+    <details className="study-node"><summary>Repetición, XP y notas</summary>
       <div className="planning-fields">
-        <label>Repetición<select value={form.repeat} onChange={event => setForm({ ...form, repeat: event.target.value as Task['repeat'] })}><option value="none">Una vez</option><option value="weekly">Cada semana</option></select></label>
-        <label>Categoría<select value={form.category} onChange={event => setForm({ ...form, category: event.target.value as Task['category'] })}>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label>Repetición<select disabled={repeatLocked} value={form.repeat} onChange={event => setForm({ ...form, repeat: event.target.value as Task['repeat'] })}><option value="none">Una vez</option><option value="daily">Cada día</option><option value="weekly">Cada semana</option></select></label>
+
         <label>XP<input type="number" min="0" max="10000" required value={form.xp} onChange={event => setForm({ ...form, xp: Number(event.target.value) })} /></label>
       </div>
       <label>Notas<textarea rows={2} value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} /></label>
@@ -126,12 +141,12 @@ function TaskForm({ task, onSave }: { task: Task; onSave: (task: Task) => void }
     </div>)}
       <button type="button" className="button secondary" onClick={() => setForm({ ...form, stages: [...form.stages, { id: id(), label: '' }] })}><Plus size={16} /> Agregar subtarea</button>
     </fieldset>
-    <button className="button primary">Guardar tarea</button>
+    <button className="button primary">{dashboard ? 'Guardar actividad' : 'Guardar tarea'}</button>
   </form>
 }
 
-function TaskDetails({ task, target, state, update, save, edit, close }: {
-  task: Task; target: Target; state: State; update: Update; save: (task: Task) => void; edit: () => void; close: () => void
+function TaskDetails({ task, target, state, update, save, edit, close, remove }: {
+  task: Task; target: Target; state: State; update: Update; save: (task: Task) => void; edit: () => void; close: () => void; remove?: () => void
 }) {
   const occurrence = target.occurrence ?? 'once'
   const slot = task.moves[occurrence] ?? { date: occurrence === 'once' ? task.date : (target.date ?? occurrence), time: task.time }
@@ -150,7 +165,7 @@ function TaskDetails({ task, target, state, update, save, edit, close }: {
     })
   }
   return <Modal title={task.title} onClose={close}>
-    <p>{done?.date ?? slot.date}{slot.time && ' · ' + slot.time} · Prioridad {priorities[task.priority].toLowerCase()} · {done?.xp ?? task.xp} XP</p>
+    <p>{done?.date ?? slot.date}{slot.time && ' · ' + slot.time} · Prioridad {priorities[task.priority].toLowerCase()} · {done?.xp ?? task.xp} XP{task.minutes ? ` · ${task.minutes} min` : ''}</p>
     {task.description && <p>{task.description}</p>}
     {task.notes && <p className="preserve-lines">{task.notes}</p>}
     {task.stages.map(stage => <label className="stage" key={stage.id}><input type="checkbox" disabled={!!done || task.archived} checked={checked.includes(stage.id)} onChange={() => check(stage)} /><span>{stage.label}</span></label>)}
@@ -171,7 +186,8 @@ function TaskDetails({ task, target, state, update, save, edit, close }: {
       <label>Nueva hora<input type="time" value={time} onChange={event => setTime(event.target.value)} /></label></div>
       <button className="button primary">Guardar nueva fecha</button>
     </form>}
-    <div className="actions"><button className="button secondary" onClick={() => { save({ ...task, archived: !task.archived }); close() }}><Archive size={16} /> {task.archived ? 'Desarchivar tarea' : 'Archivar tarea'}</button></div>
+    <div className="actions"><button className="button secondary" onClick={() => { save({ ...task, archived: !task.archived }); close() }}><Archive size={16} /> {task.archived ? 'Desarchivar tarea' : 'Quitar del plan (archivar)'}</button>
+      {remove && <button className="button danger" onClick={remove}><Trash2 size={16} /> Eliminar actividad</button>}</div>
   </Modal>
 }
 
@@ -240,8 +256,8 @@ function AcademyOverview({ state, today, open, openUnit, openPractice }: {
   </>
 }
 
-export function AcademyView({ state, today, target, clear, update, ask, notify }: {
-  state: State; today: string; target: Target | null; clear: () => void; update: Update; ask: Ask; notify: (message: string) => void
+export function AcademyView({ state, today, target, clear, update, ask, notify, dialogOnly = false }: {
+  state: State; today: string; target: Target | null; clear: () => void; update: Update; ask: Ask; notify: (message: string) => void; dialogOnly?: boolean
 }) {
   const nodes = state.academy ?? []
   const [programId, setProgramId] = useState<string | null>(null)
@@ -359,7 +375,7 @@ export function AcademyView({ state, today, target, clear, update, ask, notify }
   const existing = editor && nodes.some(node => node.id === editor.id)
   const completed = editor ? findRecord(state, 'academy', editor.id, editor.kind) : undefined
   return <>
-    <Heading title="Academy" action="Nuevo programa" onClick={() => openEditor(newStudyNode('program', null))} />
+    {!dialogOnly && <><Heading title="Academy" action="Nuevo programa" onClick={() => openEditor(newStudyNode('program', null))} />
     {program ? <>
       <button className="button secondary" onClick={() => setProgramId(null)}>Todos los programas</button>
       <div className="section-heading"><div><h2>{program.title}</h2><p>{program.description}</p></div>
@@ -378,10 +394,11 @@ export function AcademyView({ state, today, target, clear, update, ask, notify }
       {!programs.some(node => !node.archived) && <p className="empty">Crea un programa para organizar tu estudio.</p>}
       {programs.some(node => node.archived) && <details className="study-node"><summary>Programas archivados</summary>{programs.filter(node => node.archived).map(renderProgram)}</details>}
     </>}
+    </>}
     {editor && <Modal title={existing ? `Editar ${nodeLabels[editor.kind].toLowerCase()}` : `Añadir ${nodeLabels[editor.kind].toLowerCase()}`} onClose={close}>
       {selected?.description && selected.description !== editor.description && <p>{selected.description}</p>}
       <StudyForm key={editor.id} node={editor} nodes={nodes} completed={completed} today={today}
-        schedule={!!target || driving(editor)} recordOnly={!!weeklyTarget} driving={driving(editor)} onSave={(node, actual) => {
+        schedule={!dialogOnly && (!!target || driving(editor))} recordOnly={dialogOnly || !!weeklyTarget} driving={driving(editor)} onSave={(node, actual) => {
         const complete = actual !== null
         update(previous => {
           const original = previous.academy?.find(item => item.id === node.id)
@@ -404,7 +421,7 @@ export function AcademyView({ state, today, target, clear, update, ask, notify }
         close()
         notify(complete ? 'Estudio registrado.' : 'Plan de estudio guardado.')
       }} />
-      {existing && !weeklyTarget && <div className="actions"><button className="button danger" onClick={() => remove(editor)}><Trash2 size={16} /> Eliminar del plan</button></div>}
+      {existing && !weeklyTarget && !dialogOnly && <div className="actions"><button className="button danger" onClick={() => remove(editor)}><Trash2 size={16} /> Eliminar del plan</button></div>}
     </Modal>}
     {targeted && datedOccurrence && <StudyOccurrenceForm key={targeted.id + datedOccurrence} node={targeted}
       occurrence={datedOccurrence} target={selected!} nodes={nodes} state={state} close={close} update={update} notify={notify} />}

@@ -10,6 +10,9 @@ import {
 } from './domain'
 import type { Activity, Mission, State } from './domain'
 import SleepPanel from './SleepPanel'
+import DailyCare from './DailyCare'
+import { careMissionId, careRecorded, careSlots, defaultCare, homeGroups, installHomePlan } from './homePlan'
+import type { CareSlot, HomeGroup } from './homePlan'
 import { activityTypes, defaultSleep, isDailyMovement, isRecovery, isScheduledWalk } from './lifestyle'
 import type { MovementType } from './lifestyle'
 import Modal from './Modal'
@@ -35,7 +38,7 @@ const tabs = [
 
 type Page = typeof tabs[number]['key'] | 'editor'
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
-const categoryIcons = { movement: Dumbbell, focus: Target, wellness: Sparkles, habit: Check, relationship: Sparkles, errands: ListTodo, leisure: Sparkles }
+const categoryIcons = { movement: Dumbbell, focus: Target, wellness: Sparkles, habit: Check, relationship: Sparkles, errands: ListTodo, leisure: Sparkles, development: Target, recovery: Sparkles, care: Check }
 const emptyState: State = { version: 1, weeks: {}, activity: [] }
 const levelSize = 250
 
@@ -77,6 +80,7 @@ export default function App() {
   const saves = useRef(Promise.resolve())
   const [storageError, setStorageError] = useState('')
   const [notice, setNotice] = useState('')
+  const [homeEntry, setHomeEntry] = useState<CalendarEntry | null>(null)
   const [calendarTarget, setCalendarTarget] = useState<CalendarEntry | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ itemId: string; date: string } | null>(null)
   const [confirmation, setConfirmation] = useState<{ title: string; detail: string; action: () => void } | null>(null)
@@ -88,7 +92,7 @@ export default function App() {
     localRepository.load().then(saved => {
       const initial = saved ?? emptyState
       const date = dateKey(new Date())
-      const prepared = rememberOriginalRoutine(migrateWeeklyTemplate(installContent(initial, date), date), date)
+      const prepared = installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(initial, date), date), date), date)
       latest.current = prepared
       setState(prepared)
       if (initial !== prepared) {
@@ -98,6 +102,7 @@ export default function App() {
     const onHash = () => {
       const targetPage = currentPage()
       setPage(targetPage)
+      if (targetPage !== 'home') setHomeEntry(null)
       if (targetPage !== 'editor') setEditorTarget(null)
       if (targetPage !== 'tasks' && targetPage !== 'academy') setCalendarTarget(null)
     }
@@ -168,7 +173,7 @@ export default function App() {
     try {
       const incoming = readBackup(await file.text())
       ask('¿Restaurar este respaldo?', 'Se reemplazarán los datos locales actuales por los del archivo. Exporta primero si quieres conservar una copia de los datos actuales.', () => {
-        update(() => rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today))
+        update(() => installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today), today))
         setNotice('Respaldo restaurado.')
       })
     } catch {
@@ -248,6 +253,53 @@ export default function App() {
   }
   const habitDone = [...habitProgress.values()].reduce((sum, count) => sum + count, 0)
 
+  const homeWeekMissions = datedMissions(state, currentWeek, true, today)
+  const careActive = careSlots.filter(slot => (state.care?.[slot] ?? defaultCare[slot]).status === 'active')
+  const careDone = careActive.filter(slot => state.activity.some(entry => careRecorded(entry, slot, today))).length
+  const sleepLogged = Boolean(state.sleep?.logs[today])
+  const homeWeekDates = Array.from({ length: 7 }, (_, index) => dateKey(addDays(parseDate(currentWeek), index)))
+  const homeHabitOccurrences = homeWeekDates.flatMap(date => datedMissions(state, date)
+    .filter(mission => mission.category === 'habit').map(mission => ({ mission, date })))
+  const homeHabitTotal = homeHabitOccurrences.length + 7
+  const homeHabitDone = homeHabitOccurrences.filter(({ mission, date }) => mission.stages.every(stage =>
+    state.activity.some(entry => isOccurrence(entry, mission, currentWeek, date) && entry.stageId === stage.id))).length +
+    homeWeekDates.filter(date => state.sleep?.logs[date]).length
+  const nextHomeWeek = dateKey(addDays(parseDate(currentWeek), 7))
+  const upcoming = [...calendarEntries(state, currentWeek), ...calendarEntries(state, nextHomeWeek)]
+    .filter(entry => entry.date > today && !entry.done && (entry.system !== 'routine' ||
+      datedMissions(state, entry.date).some(mission => mission.id === entry.itemId && mission.frequency === 'scheduled'))).slice(0, 8)
+
+  function toggleCare(slot: CareSlot) {
+    update(previous => {
+      const setting = previous.care?.[slot] ?? defaultCare[slot]
+      if (setting.status !== 'active') return previous
+      const missionId = careMissionId(slot)
+      const existing = previous.activity.find(entry => careRecorded(entry, slot, today))
+      if (existing) return existing.missionId !== missionId ? previous :
+        { ...previous, activity: previous.activity.filter(entry => entry.id !== existing.id) }
+      return { ...previous, activity: [...previous.activity, { id: `${missionId}:${today}`, missionId, title: setting.title,
+        week: currentWeek, period: today, stageId: 'recorded', stage: 'Cuidado registrado', frequency: 'daily',
+        at: new Date().toISOString(), xp: 0, category: 'care' }] }
+    })
+  }
+
+  function homeGroup(category: string, mission?: Mission): HomeGroup {
+    if (category === 'movement' && !(mission && isRecovery(mission))) return 'fitness'
+    if (category === 'leisure') return 'leisure'
+    if (['wellness', 'recovery'].includes(category) || (mission && isRecovery(mission))) return 'recovery'
+    return 'development'
+  }
+
+  function homeEntries(entries: CalendarEntry[], showDate = false) {
+    return entries.map(entry => <button key={entry.key} className={`calendar-entry source-${entry.system}`}
+      onClick={() => entry.system === 'routine' ? openCalendarEntry(entry) : setHomeEntry(entry)}>
+      <span><strong>{entry.title}</strong><small>{[
+        showDate ? dateLabel(parseDate(entry.date), { weekday: 'short', day: 'numeric', month: 'short' }) : '',
+        entry.time, entry.minutes ? `${entry.minutes} min` : '', entry.category === 'driving' ? 'Conducción' : systemLabels[entry.system],
+      ].filter(Boolean).join(' · ')}</small></span><span className="entry-status">{entry.done ? 'Completada' : 'Pendiente'}</span>
+    </button>)
+  }
+
   function renderAgenda(entries: CalendarEntry[], title: string) {
     return entries.length > 0 && <section className="calendar-day"><h2>{title}</h2>{entries.map(entry =>
       <button key={entry.key} className={`calendar-entry source-${entry.system}`} onClick={() => openCalendarEntry(entry)}>
@@ -284,13 +336,6 @@ export default function App() {
       } }))} />
   }
 
-  function todayGroup(title: string, missions: Mission[]) {
-    return missions.length > 0 && <section>
-      <div className="section-heading"><h2>{title}</h2></div>
-      {renderMissions(missions, currentWeek, today)}
-    </section>
-  }
-
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -323,34 +368,62 @@ export default function App() {
               <button className="button primary" onClick={openWeekly}>Ver mi semana <ArrowRight size={17} /></button>
             </div>
           </section>
-          <section className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
-            <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
-            <Stat icon={<Target size={20} />} tone="blue" label="MISIONES DE HOY" value={`${completedToday.length} / ${countedToday.length}`} detail="Misiones completadas" />
-            <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
-          </section>
-          {todayGroup('Actividad física', todayMissions.filter(mission => mission.category === 'movement' && !isRecovery(mission))
-            .sort((first, second) => Number(isDailyMovement(second)) - Number(isDailyMovement(first))))}
-          {renderAgenda(todayAgenda.filter(entry => entry.system === 'academy' && entry.category !== 'driving'), 'Estudio y Academy')}
-          {renderAgenda(todayAgenda.filter(entry => entry.category === 'driving'), 'Conducción')}
-          <section><div className="section-heading"><h2>Responsabilidades personales</h2></div>
-            {todayMissions.some(mission => !isRecovery(mission) && !['movement', 'habit', 'leisure'].includes(mission.category)) &&
-              renderMissions(todayMissions.filter(mission => !isRecovery(mission) && !['movement', 'habit', 'leisure'].includes(mission.category)), currentWeek, today)}
-            {renderAgenda(todayAgenda.filter(entry => entry.system === 'task' && entry.category !== 'leisure'), 'Tareas con fecha')}
-            {todaysHabits.length > 0 && <details className="study-node template-extra">
-              <summary>Hábitos · {completedToday.filter(mission => mission.category === 'habit').length} de {todaysHabits.length} completados</summary>
-              {renderMissions(todaysHabits, currentWeek, today)}
-            </details>}
-          </section>
-          <section><div className="section-heading"><h2>Gaming &amp; Free Time</h2><a className="text-link" href="#editor">Planificar ocio</a></div>
-            {todayMissions.some(mission => mission.category === 'leisure')
-              ? renderMissions(todayMissions.filter(mission => mission.category === 'leisure'), currentWeek, today)
-              : !todayAgenda.some(entry => entry.category === 'leisure') && <p className="editor-note">Sin ocio programado. El tiempo libre es opcional.</p>}
-            {renderAgenda(todayAgenda.filter(entry => entry.system === 'task' && entry.category === 'leisure'), 'Ocio con fecha')}
-          </section>
-          <section><div className="section-heading"><h2>Sueño y recuperación</h2></div>
-            {sleepPanel(today)}
-            {todayMissions.some(isRecovery) && renderMissions(todayMissions.filter(isRecovery), currentWeek, today)}
-          </section>
+          <details className="home-section" open>
+            <summary>Progreso de hoy y XP</summary>
+            <div className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
+              <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
+              <Stat icon={<Target size={20} />} tone="blue" label="PROGRESO DE HOY"
+                value={`${completedToday.length + careDone + Number(sleepLogged) + todayAgenda.filter(entry => entry.done).length} / ${countedToday.length + careActive.length + 1 + todayAgenda.length}`} detail="Actividades registradas" />
+              <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
+            </div>
+          </details>
+          <details className="home-section" open><summary>Cuidado diario <small>{careDone} de {careActive.length}</small></summary>
+            <DailyCare state={state} day={today} toggle={toggleCare} save={(slot, setting) => {
+              update(previous => ({ ...previous, care: { ...previous.care, [slot]: setting } }))
+              setNotice('Cuidado actualizado.')
+            }} />
+          </details>
+          <details className="home-section" open><summary>Hábitos diarios</summary>
+            <p className="editor-note">{completedToday.filter(mission => mission.category === 'habit').length + Number(sleepLogged)} de {todaysHabits.length + 1} hoy · {homeHabitDone} de {homeHabitTotal} esta semana</p>
+            {todaysHabits.length > 0 && renderMissions(todaysHabits, currentWeek, today)}
+            <div className="home-sleep"><h3>Sleep Protocol · {sleepLogged ? 'Registrado' : 'Pendiente'}</h3>{sleepPanel(today)}</div>
+          </details>
+          <details className="home-section" open><summary>Actividades de hoy</summary>
+            <TaskView state={state} today={today} dashboard target={homeEntry?.system === 'task' ? homeEntry : null}
+              update={update} notify={setNotice} ask={ask} clear={() => setHomeEntry(null)} />
+            {(Object.keys(homeGroups) as HomeGroup[]).map(group => {
+              const activities = todayMissions.filter(mission => !['habit', 'care'].includes(mission.category) && homeGroup(mission.category, mission) === group)
+              const agenda = todayAgenda.filter(entry => homeGroup(entry.category) === group)
+              return <section className="home-group" key={group}>
+                <h3>{state.homeLabels?.[group] ?? homeGroups[group]}</h3>
+                {activities.length > 0 && renderMissions(activities.sort((first, second) =>
+                  Number(isDailyMovement(second)) - Number(isDailyMovement(first))), currentWeek, today)}
+                {homeEntries(agenda)}
+                {!activities.length && !agenda.length && <p className="editor-note">Sin actividades para hoy.</p>}
+              </section>
+            })}
+            <details className="study-node"><summary>Editar nombres de categorías</summary>
+              <form className="mission-form" onSubmit={event => {
+                event.preventDefault()
+                const form = new FormData(event.currentTarget)
+                update(previous => ({ ...previous, homeLabels: Object.fromEntries(Object.keys(homeGroups).map(key =>
+                  [key, String(form.get(key) ?? '').trim() || homeGroups[key as HomeGroup]])) }))
+                setNotice('Categorías actualizadas.')
+              }}>{(Object.keys(homeGroups) as HomeGroup[]).map(key => <label key={key}>{homeGroups[key]}
+                <input name={key} maxLength={55} defaultValue={state.homeLabels?.[key] ?? homeGroups[key]} /></label>)}
+                <button className="button secondary">Guardar categorías</button>
+              </form>
+            </details>
+          </details>
+          <details className="home-section" open><summary>Misiones secundarias de la semana</summary>
+            {renderMissions(homeWeekMissions, currentWeek, currentWeek)}
+          </details>
+          <details className="home-section"><summary>Próximas actividades</summary>
+            {upcoming.length ? homeEntries(upcoming, true) : <p className="editor-note">No hay actividades próximas con hora o fecha.</p>}
+            <a className="text-link" href="#calendar">Ver calendario</a>
+          </details>
+          {homeEntry?.system === 'academy' && <AcademyView key={homeEntry.key} dialogOnly state={state} today={today} target={homeEntry}
+            update={update} ask={ask} notify={setNotice} clear={() => setHomeEntry(null)} />}
         </>}
         {page === 'weekly' && <>
           <div className="page-heading editor-heading"><div><h1>Mi semana</h1><p>Consulta el plan y registra tu avance.</p></div>
@@ -406,7 +479,7 @@ export default function App() {
               title: '¿Reiniciar el progreso de esta semana?',
               detail: 'Se borrarán las etapas y el XP de la rutina de esta semana. Se conservarán el plan, los hábitos, las tareas y el historial de Academy.',
               action: () => {
-                update(previous => ({ ...previous, activity: previous.activity.filter(entry => entry.week !== week || entry.category === 'habit' ||
+                update(previous => ({ ...previous, activity: previous.activity.filter(entry => entry.week !== week || entry.category === 'habit' || entry.category === 'care' ||
                   retiredMission({ id: entry.missionId, title: entry.title }) || habitDates.some(({ mission }) => mission.id === entry.missionId)) }))
                 setNotice('Progreso de la semana reiniciado.')
               },
@@ -438,7 +511,7 @@ export default function App() {
               event.target.value = ''
             }} /></label></div>
           <CloudBackups getState={() => latest.current ?? state} confirm={ask}
-            restore={incoming => update(() => rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today))} />
+            restore={incoming => update(() => installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today), today))} />
         </>}
         {page === 'history' && <>
           <div className="page-heading"><h1>History</h1><p>Consulta las etapas completadas y el XP ganado.</p></div>
