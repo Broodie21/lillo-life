@@ -90,6 +90,11 @@ export function TaskView({ state, today, target, update, notify, clear, ask, das
       <div className="mission-list">{tasks.filter(item => item.archived).map(row)}</div>
     </details>}</>}
     {active && task && !draft && <TaskDetails task={task} target={active} state={state} update={update} save={save}
+      duplicate={() => {
+        setDraft({ ...task, id: id(), title: task.title + ' (copia)', archived: false, moves: {}, checks: {},
+          stages: task.stages.map(stage => ({ ...stage, id: id() })) })
+        close()
+      }}
       remove={ask && (() => {
         close()
         ask('¿Eliminar esta actividad?', 'La actividad y su programación se quitarán del plan. Sus registros completados se conservan.', () =>
@@ -145,8 +150,8 @@ function TaskForm({ task, dashboard, repeatLocked, onSave }: {
   </form>
 }
 
-function TaskDetails({ task, target, state, update, save, edit, close, remove }: {
-  task: Task; target: Target; state: State; update: Update; save: (task: Task) => void; edit: () => void; close: () => void; remove?: () => void
+function TaskDetails({ task, target, state, update, save, edit, close, remove, duplicate }: {
+  task: Task; target: Target; state: State; update: Update; save: (task: Task) => void; edit: () => void; close: () => void; remove?: () => void; duplicate: () => void
 }) {
   const occurrence = target.occurrence ?? 'once'
   const slot = task.moves[occurrence] ?? { date: occurrence === 'once' ? task.date : (target.date ?? occurrence), time: task.time }
@@ -187,6 +192,7 @@ function TaskDetails({ task, target, state, update, save, edit, close, remove }:
       <button className="button primary">Guardar nueva fecha</button>
     </form>}
     <div className="actions"><button className="button secondary" onClick={() => { save({ ...task, archived: !task.archived }); close() }}><Archive size={16} /> {task.archived ? 'Desarchivar tarea' : 'Quitar del plan (archivar)'}</button>
+      <button className="button secondary" onClick={duplicate}><Copy size={16} /> Duplicar</button>
       {remove && <button className="button danger" onClick={remove}><Trash2 size={16} /> Eliminar actividad</button>}</div>
   </Modal>
 }
@@ -260,6 +266,7 @@ export function AcademyView({ state, today, target, clear, update, ask, notify, 
   state: State; today: string; target: Target | null; clear: () => void; update: Update; ask: Ask; notify: (message: string) => void; dialogOnly?: boolean
 }) {
   const nodes = state.academy ?? []
+  const [academyMode, setAcademyMode] = useState<'study' | 'driving'>('study')
   const [programId, setProgramId] = useState<string | null>(null)
   const [draft, setDraft] = useState<StudyNode | null>(null)
   const [weeklyTarget, setWeeklyTarget] = useState<CalendarEntry | null>(null)
@@ -279,7 +286,7 @@ export function AcademyView({ state, today, target, clear, update, ask, notify, 
     setExpanded(parents)
     setProgramId(programFor(nodes, unit) ?? null)
   }
-  const programs = nodes.filter(node => node.kind === 'program')
+  const programs = nodes.filter(node => node.kind === 'program' && (driving(node) === (academyMode === 'driving')))
 
   function save(node: StudyNode) {
     update(previous => ({ ...previous, academy: saveItem(previous.academy ?? [], node) }))
@@ -375,7 +382,9 @@ export function AcademyView({ state, today, target, clear, update, ask, notify, 
   const existing = editor && nodes.some(node => node.id === editor.id)
   const completed = editor ? findRecord(state, 'academy', editor.id, editor.kind) : undefined
   return <>
-    {!dialogOnly && <><Heading title="Academy" action="Nuevo programa" onClick={() => openEditor(newStudyNode('program', null))} />
+    {!dialogOnly && <><Heading title={academyMode === 'driving' ? 'Driving Academy' : 'Academy'} action="Nuevo programa" onClick={() => openEditor(newStudyNode('program', null))} />
+    <div className="actions"><button className="button secondary" aria-pressed={academyMode === 'study'} onClick={() => { setAcademyMode('study'); setProgramId(null) }}>Estudio</button>
+      <button className="button secondary" aria-pressed={academyMode === 'driving'} onClick={() => { setAcademyMode('driving'); setProgramId(null) }}>Conducción</button></div>
     {program ? <>
       <button className="button secondary" onClick={() => setProgramId(null)}>Todos los programas</button>
       <div className="section-heading"><div><h2>{program.title}</h2><p>{program.description}</p></div>
@@ -388,7 +397,7 @@ export function AcademyView({ state, today, target, clear, update, ask, notify, 
         <button className="button secondary" onClick={() => save({ ...program, archived: !program.archived })}><Archive size={16} /> {program.archived ? 'Desarchivar programa' : 'Archivar programa'}</button>
       </div>
     </> : <>
-      <AcademyOverview state={state} today={today} open={setWeeklyTarget} openUnit={openUnit} openPractice={openEditor} />
+      {academyMode === 'study' && <AcademyOverview state={state} today={today} open={setWeeklyTarget} openUnit={openUnit} openPractice={openEditor} />}
       <div className="section-heading"><h2>Programas</h2></div>
       <div className="mission-list">{programs.filter(node => !node.archived).map(renderProgram)}</div>
       {!programs.some(node => !node.archived) && <p className="empty">Crea un programa para organizar tu estudio.</p>}

@@ -60,3 +60,14 @@ La aplicación mantiene su almacenamiento local. Con un proyecto Supabase config
 4. Comprueba primero `npm run build` y `npm run preview`. Configura una vista previa de Vercel sin importar mediante una acción que despliegue la rama de producción. La configuración de compilación usa Vite y `dist`. Reserva el despliegue de producción para después de la revisión.
 
 **Datos → Importar rutina personal** agrega una rutina y su agenda de conducción al almacenamiento del navegador. La importación conserva los registros previos y las copias se pueden restaurar desde el editor.
+
+## Lillo Life 2.0
+
+Los registros diarios de hábitos, los horarios configurados y el libro de XP se añaden al respaldo JSON existente como campos opcionales. Los respaldos anteriores siguen siendo válidos. El modo pareja usa cuentas de Supabase Auth y guarda sus datos en un esquema privado. La función `lillo_partner` autoriza cada operación con la sesión activa y solo devuelve las misiones y notificaciones del usuario. El historial de pareja tiene su propia exportación.
+
+### Despliegue
+
+1. En el proyecto Supabase de Lillo Life, aplica las migraciones de `supabase/migrations` que falten, en orden. Prueba la migración social en un entorno de prueba antes de producción.
+2. Configura Supabase Auth para el acceso por correo y autoriza las URL de la app. Añade a Vercel `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY`. Usa únicamente la clave publicable.
+3. Prepara la copia pública del código y conserva los datos y las plantillas personales en respaldos privados. Ejecuta `npm ci` y `npm run build`. Vercel usa el preset Vite y el directorio `dist`.
+4. Prueba primero un despliegue de vista previa. Comprueba la apertura de sesión, el flujo de invitación con dos cuentas y el aislamiento de los datos con una tercera. Después promueve la versión verificada.

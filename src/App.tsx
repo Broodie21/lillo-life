@@ -1,3 +1,8 @@
+import PartnerPanel from "./PartnerPanel"
+import HabitsPanel from './HabitsPanel'
+import CareTracker from './CareTracker'
+import { availableHabits, habitRecord, isCareHabit } from './habits'
+import { rememberExperience } from './experience'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -80,6 +85,12 @@ export default function App() {
   const [storageError, setStorageError] = useState('')
   const [notice, setNotice] = useState('')
   const [homeMission, setHomeMission] = useState<'habit' | 'side' | null>(null)
+  const [missionPassed, setMissionPassed] = useState(false)
+  const [missionSound, setMissionSound] = useState(() => localStorage.getItem('lillo-life:mission-sound') === 'true')
+  const [calendarScale, setCalendarScale] = useState<'week' | 'month'>('week')
+  const [historyFrom, setHistoryFrom] = useState('')
+  const [historyTo, setHistoryTo] = useState('')
+  const [historyCategory, setHistoryCategory] = useState('')
   const [homeEntry, setHomeEntry] = useState<CalendarEntry | null>(null)
   const [calendarTarget, setCalendarTarget] = useState<CalendarEntry | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ itemId: string; date: string } | null>(null)
@@ -92,7 +103,7 @@ export default function App() {
     localRepository.load().then(saved => {
       const initial = saved ?? emptyState
       const date = dateKey(new Date())
-      const prepared = installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(initial, date), date), date), date)
+      const prepared = rememberExperience(null, installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(initial, date), date), date), date))
       latest.current = prepared
       setState(prepared)
       if (initial !== prepared) {
@@ -132,7 +143,7 @@ export default function App() {
 
   function update(transform: (previous: State) => State) {
     if (!latest.current) return
-    const next = transform(latest.current)
+    const next = rememberExperience(latest.current, transform(latest.current))
     latest.current = next
     setState(next)
     saves.current = saves.current.then(() => localRepository.save(next)).then(() => {
@@ -219,7 +230,8 @@ export default function App() {
   if (!state) return <main className="boot" role={storageError ? 'alert' : 'status'}>{storageError || 'Cargando Lillo Life…'}</main>
 
   const records = state.records ?? []
-  const xp = state.activity.reduce((sum, event) => sum + event.xp, 0) + records.reduce((sum, event) => sum + event.xp, 0)
+  const awards = Object.values(state.xpLedger ?? {})
+  const xp = awards.reduce((sum, event) => sum + event.points, 0)
   const level = Math.floor(xp / levelSize) + 1
   const todayMissions = datedMissions(state, today)
   const plan = templateFor(state, dateKey(addDays(parseDate(week), 6)), missionsFor(state, week))
@@ -229,19 +241,24 @@ export default function App() {
   const countedToday = todayMissions.filter(mission => !mission.optional && mission.category !== 'leisure' && !isScheduledWalk(mission))
   const completedToday = countedToday.filter(mission => mission.stages.every(stage =>
     state.activity.some(entry => isOccurrence(entry, mission, currentWeek, today) && entry.stageId === stage.id)))
-  const todaysHabits = todayMissions.filter(mission => mission.category === 'habit')
-  const weekProgress = state.activity.filter(entry => entry.week === currentWeek)
-  const weekXp = weekProgress.reduce((sum, entry) => sum + entry.xp, 0) + records.reduce((sum, record) =>
-    sum + (weekKey(parseDate(record.date)) === currentWeek ? record.xp : 0), 0)
-  const history = [...state.activity, ...records].sort((first, second) => second.at.localeCompare(first.at))
+  const todaysHabits = todayMissions.filter(mission => mission.category === 'habit' && !isCareHabit(mission))
+  const weekXp = awards.reduce((sum, event) => sum + (weekKey(parseDate(event.date)) === currentWeek ? event.points : 0), 0)
+  const history = [...state.activity, ...state.archivedActivity ?? [], ...records].filter(entry => {
+    const date = 'system' in entry ? entry.date : entry.period
+    const category = 'system' in entry
+      ? (entry.system === 'academy' && (entry.programId === 'academy-driving-v1' || entry.itemId.startsWith('academy-driving-')) ? 'driving' : entry.system)
+      : isCareHabit({ id: entry.missionId, title: entry.title }) ? 'care' : entry.category ?? 'focus'
+    return (!historyFrom || date >= historyFrom) && (!historyTo || date <= historyTo) &&
+      (!historyCategory || historyCategory === category)
+  }).sort((first, second) => second.at.localeCompare(first.at))
   const todayAgenda = calendarEntries(state, currentWeek).filter(entry => entry.date === today && entry.system !== 'routine')
   const selectedAgenda = calendarEntries(state, week).filter(entry => entry.date === day && entry.system !== 'routine')
   const studyNodes = state.academy ?? []
   const pendingStudy = studyNodes.filter(node => node.kind === 'session' && !node.date && !isArchived(studyNodes, node) &&
     !findRecord(state, 'academy', node.id, 'session'))
   const weekDays = Array.from({ length: 7 }, (_, index) => dateKey(addDays(parseDate(week), index)))
-  const dayHabits = dayMissions.filter(mission => mission.category === 'habit')
-  const habitDates = weekDays.flatMap(date => datedMissions(state, date).filter(mission => mission.category === 'habit')
+  const dayHabits = dayMissions.filter(mission => mission.category === 'habit' && !isCareHabit(mission))
+  const habitDates = weekDays.flatMap(date => datedMissions(state, date).filter(mission => mission.category === 'habit' && !isCareHabit(mission))
     .map(mission => ({ mission, date })))
   const habitTotal = habitDates.length
   const habitProgress = new Map<string, number>()
@@ -256,12 +273,11 @@ export default function App() {
   const homeWeekMissions = datedMissions(state, currentWeek, true, today)
   const sleepLogged = Boolean(state.sleep?.logs[today])
   const homeWeekDates = Array.from({ length: 7 }, (_, index) => dateKey(addDays(parseDate(currentWeek), index)))
-  const homeHabitOccurrences = homeWeekDates.flatMap(date => datedMissions(state, date)
-    .filter(mission => mission.category === 'habit').map(mission => ({ mission, date })))
-  const homeHabitTotal = homeHabitOccurrences.length + 7
-  const homeHabitDone = homeHabitOccurrences.filter(({ mission, date }) => mission.stages.every(stage =>
-    state.activity.some(entry => isOccurrence(entry, mission, currentWeek, date) && entry.stageId === stage.id))).length +
-    homeWeekDates.filter(date => state.sleep?.logs[date]).length
+  const homeHabits = availableHabits(state, today)
+  const homeHabitOccurrences = homeWeekDates.flatMap(date => homeHabits.map(habit => ({ date, status: habitRecord(state, habit, date).status })))
+  const homeHabitTotal = homeHabitOccurrences.filter(entry => entry.status !== 'unplanned' && entry.status !== 'rest').length
+  const homeHabitDone = homeHabitOccurrences.filter(entry => entry.status === 'done').length
+  const homeHabitToday = homeHabitOccurrences.filter(entry => entry.date === today)
   const nextHomeWeek = dateKey(addDays(parseDate(currentWeek), 7))
   const upcoming = [...calendarEntries(state, currentWeek), ...calendarEntries(state, nextHomeWeek)]
     .filter(entry => entry.date > today && !entry.done && (entry.system !== 'routine' ||
@@ -305,7 +321,30 @@ export default function App() {
         activity={state!.activity.filter(entry => isOccurrence(entry, mission, key, period))}
         movementType={movement ? state!.movementTypes?.[period] ?? '' : undefined} countedWalk={countedWalk}
         onMovementType={type => update(previous => ({ ...previous, movementTypes: { ...previous.movementTypes, [period]: type } }))}
-        onToggle={(stage, index) => update(previous => toggleStage(previous, mission, stage, index, key, period))} />
+        onToggle={(stage, index) => {
+          const current = latest.current
+          if (!current) return
+          const next = toggleStage(current, mission, stage, index, key, period)
+          if (!current.activity.some(entry => isOccurrence(entry, mission, key, period) && entry.stageId === stage.id) &&
+            mission.stages.every(item => next.activity.some(entry => isOccurrence(entry, mission, key, period) && entry.stageId === item.id))) {
+            setMissionPassed(true)
+            window.setTimeout(() => setMissionPassed(false), 2200)
+            if (missionSound && typeof AudioContext !== 'undefined') {
+              const audio = new AudioContext()
+              const oscillator = audio.createOscillator()
+              const gain = audio.createGain()
+              oscillator.frequency.setValueAtTime(523, audio.currentTime)
+              oscillator.frequency.setValueAtTime(784, audio.currentTime + 0.12)
+              gain.gain.setValueAtTime(0.08, audio.currentTime)
+              gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.35)
+              oscillator.connect(gain).connect(audio.destination)
+              oscillator.start()
+              oscillator.stop(audio.currentTime + 0.35)
+              oscillator.onended = () => { void audio.close() }
+            }
+          }
+          update(() => next)
+        }} />
     })}</div> : <Empty text="Todavía no hay misiones en este plan." action={<a className="button secondary" href="#editor">Editar semana <ArrowRight size={16} /></a>} />
   }
 
@@ -352,14 +391,19 @@ export default function App() {
               <button className="button primary" onClick={openWeekly}>Ver mi semana <ArrowRight size={17} /></button>
             </div>
           </section>
-          <details className="home-section" open>
-            <summary>Progreso de hoy y XP</summary>
-            <div className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
-              <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
-              <Stat icon={<Target size={20} />} tone="blue" label="PROGRESO DE HOY"
-                value={`${completedToday.length + Number(sleepLogged) + todayAgenda.filter(entry => entry.done).length} / ${countedToday.length + 1 + todayAgenda.length}`} detail="Actividades registradas" />
-              <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
-            </div>
+          <details className="home-section" open><summary>Hábitos diarios</summary>
+            <p className="editor-note">{homeHabitToday.filter(entry => entry.status === 'done').length} de {homeHabitToday.filter(entry => entry.status !== 'unplanned' && entry.status !== 'rest').length} hoy · {homeHabitDone} de {homeHabitTotal} esta semana</p>
+            <HabitsPanel state={state} today={today} update={update} compact />
+            {todaysHabits.length > 0 && <details className="study-node"><summary>Misiones de hábitos con XP</summary>
+              {renderMissions(todaysHabits, currentWeek, today)}</details>}
+            <button className="button secondary home-add-habit" onClick={() => setHomeMission('habit')}>Nuevo hábito</button>
+            <div className="home-sleep"><h3>Sleep Protocol · {sleepLogged ? 'Registrado' : 'Pendiente'}</h3>{sleepPanel(today)}</div>
+          </details>
+          <details className="home-section" open><summary>Misiones secundarias de la semana</summary>
+            {homeWeekMissions.length > 0
+              ? renderMissions(homeWeekMissions.map(mission => ({ ...mission, optional: true })), currentWeek, currentWeek)
+              : <p className="editor-note">Aún no tienes misiones secundarias.</p>}
+            <button className="button secondary home-add-habit" onClick={() => setHomeMission('side')}>Nueva misión secundaria</button>
           </details>
           <details className="home-section" open><summary>Actividades de hoy</summary>
             <TaskView state={state} today={today} dashboard target={homeEntry?.system === 'task' ? homeEntry : null}
@@ -388,17 +432,17 @@ export default function App() {
               </form>
             </details>
           </details>
-          <details className="home-section" open><summary>Misiones secundarias de la semana</summary>
-            {homeWeekMissions.length > 0
-              ? renderMissions(homeWeekMissions.map(mission => ({ ...mission, optional: true })), currentWeek, currentWeek)
-              : <p className="editor-note">Aún no tienes misiones secundarias.</p>}
-            <button className="button secondary home-add-habit" onClick={() => setHomeMission('side')}>Nueva misión secundaria</button>
+          <details className="home-section" open><summary>Cuidado diario</summary>
+            <CareTracker state={state} today={today} update={update} />
           </details>
-          <details className="home-section" open><summary>Hábitos diarios</summary>
-            <p className="editor-note">{todaysHabits.filter(mission => mission.stages.every(stage => state.activity.some(entry => isOccurrence(entry, mission, currentWeek, today) && entry.stageId === stage.id))).length + Number(sleepLogged)} de {todaysHabits.length + 1} hoy · {homeHabitDone} de {homeHabitTotal} esta semana</p>
-            {todaysHabits.length > 0 && renderMissions(todaysHabits, currentWeek, today)}
-            <button className="button secondary home-add-habit" onClick={() => setHomeMission('habit')}>Nuevo hábito</button>
-            <div className="home-sleep"><h3>Sleep Protocol · {sleepLogged ? 'Registrado' : 'Pendiente'}</h3>{sleepPanel(today)}</div>
+          <details className="home-section" open>
+            <summary>Progreso de hoy y XP</summary>
+            <div className="stats grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="Tu progreso">
+              <Stat icon={<Zap size={20} />} tone="pink" label="XP TOTAL" value={xp} detail={`${levelSize - xp % levelSize} XP para el nivel ${level + 1}`} />
+              <Stat icon={<Target size={20} />} tone="blue" label="PROGRESO DE HOY"
+                value={`${completedToday.length + Number(sleepLogged) + todayAgenda.filter(entry => entry.done).length} / ${countedToday.length + 1 + todayAgenda.length}`} detail="Actividades registradas" />
+              <Stat icon={<Trophy size={20} />} tone="purple" label="XP DE LA SEMANA" value={weekXp} detail={weekLabel(currentWeek)} />
+            </div>
           </details>
           <details className="home-section"><summary>Próximas actividades</summary>
             {upcoming.length ? homeEntries(upcoming, true) : <p className="editor-note">No hay actividades próximas con hora o fecha.</p>}
@@ -459,10 +503,16 @@ export default function App() {
             }}><Copy size={16} /> Duplicar a la próxima semana</button>
             <button className="button danger" onClick={() => setConfirmation({
               title: '¿Reiniciar el progreso de esta semana?',
-              detail: 'Se borrarán las etapas y el XP de la rutina de esta semana. Se conservarán el plan, los hábitos, las tareas y el historial de Academy.',
+              detail: 'Se reiniciarán las etapas visibles de la rutina para esta semana. El historial y el XP ganado se conservarán.',
               action: () => {
-                update(previous => ({ ...previous, activity: previous.activity.filter(entry => entry.week !== week || entry.category === 'habit' || entry.category === 'care' ||
-                  retiredMission({ id: entry.missionId, title: entry.title }) || habitDates.some(({ mission }) => mission.id === entry.missionId)) }))
+                update(previous => {
+                  const keep = previous.activity.filter(entry => entry.week !== week || entry.category === 'habit' || entry.category === 'care' ||
+                    isCareHabit({ id: entry.missionId, title: entry.title }) ||
+                    retiredMission({ id: entry.missionId, title: entry.title }) || habitDates.some(({ mission }) => mission.id === entry.missionId))
+                  const keptIds = new Set(keep.map(entry => entry.id))
+                  return { ...previous, activity: keep,
+                    archivedActivity: [...(previous.archivedActivity ?? []), ...previous.activity.filter(entry => !keptIds.has(entry.id))] }
+                })
                 setNotice('Progreso de la semana reiniciado.')
               },
             })}><RotateCcw size={16} /> Reiniciar progreso</button>
@@ -474,8 +524,13 @@ export default function App() {
         {page === 'academy' && <AcademyView state={state} today={today} target={calendarTarget} update={update} ask={ask} notify={setNotice} clear={() => setCalendarTarget(null)} />}
         {page === 'calendar' && <>
           <div className="page-heading"><h1>Calendario</h1></div>
-          <WeekPicker week={week} select={selectWeek} />
-          <CalendarView state={state} week={week} open={openCalendarEntry} />
+          <div className="actions"><button className="button secondary" aria-pressed={calendarScale === 'week'} onClick={() => setCalendarScale('week')}>Semana</button>
+            <button className="button secondary" aria-pressed={calendarScale === 'month'} onClick={() => setCalendarScale('month')}>Mes</button></div>
+          {calendarScale === 'week' ? <>
+            <WeekPicker week={week} select={selectWeek} />
+            <CalendarView state={state} week={week} open={openCalendarEntry} />
+          </> : <MonthCalendar state={state} today={today} update={update} open={openCalendarEntry} />}
+          <details className="study-node"><summary>Calendario de hábitos</summary><HabitsPanel state={state} today={today} update={update} /></details>
         </>}
         {page === 'backup' && <>
           <div className="page-heading"><h1>Datos</h1><p>Guarda o restaura tus planes, historial y XP en un archivo JSON.</p></div>
@@ -492,11 +547,28 @@ export default function App() {
               if (file) void loadRoutine(file)
               event.target.value = ''
             }} /></label></div>
+          <label className="stage"><input type="checkbox" checked={missionSound} onChange={event => {
+            setMissionSound(event.target.checked)
+            localStorage.setItem('lillo-life:mission-sound', String(event.target.checked))
+          }} /> Sonido de misión completada</label>
+          <PartnerPanel today={today} />
           <CloudBackups getState={() => latest.current ?? state} confirm={ask}
             restore={incoming => update(() => installHomePlan(rememberOriginalRoutine(migrateWeeklyTemplate(installContent(incoming, today), today), today), today))} />
         </>}
         {page === 'history' && <>
           <div className="page-heading"><h1>History</h1><p>Consulta las etapas completadas y el XP ganado.</p></div>
+          <div className="filters">
+            <label>Desde<input type="date" value={historyFrom} onChange={event => setHistoryFrom(event.target.value)} /></label>
+            <label>Hasta<input type="date" value={historyTo} onChange={event => setHistoryTo(event.target.value)} /></label>
+            <label>Categoría<select value={historyCategory} onChange={event => setHistoryCategory(event.target.value)}>
+              <option value="">Todas</option>{Object.entries({ ...categories, academy: 'Academy', driving: 'Conducción', task: 'Tareas' }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+          </div>
+          <details className="study-node"><summary>Historial de hábitos y rachas</summary><HabitsPanel state={state} today={today} update={update} /></details>
+          <details className="study-node"><summary>Registro de XP acumulado</summary>
+            <ul>{[...awards].sort((a, b) => b.date.localeCompare(a.date)).map((award, index) =>
+              <li key={index}>{award.date} · {award.title} · +{award.points} XP</li>)}</ul>
+          </details>
           {history.length ? <ol className="activity-list">{history.map(entry => (
             <li className="mission editor-row" key={entry.id}><span className="mission-icon wellness"><Check size={20} /></span>
               <div className="mission-copy"><h3>{entry.title}</h3><p>{'system' in entry
@@ -509,6 +581,7 @@ export default function App() {
           ))}</ol> : <Empty text="Tus actividades completadas aparecerán aquí." action={<a className="button secondary" href="#home">Ver misiones <ArrowRight size={16} /></a>} />}
         </>}
       </main>
+      {missionPassed && <div className="mission-passed" role="status">MISSION PASSED</div>}
       {homeMission && <Modal title={homeMission === 'habit' ? 'Nuevo hábito' : 'Nueva misión secundaria'} onClose={() => setHomeMission(null)}>
         <form className="mission-form" onSubmit={event => {
           event.preventDefault()
@@ -605,4 +678,29 @@ function MissionCard({ mission, activity, onToggle, habitDays, movementType, onM
 
 function Empty({ text, action }: { text: string; action?: ReactNode }) {
   return <div className="empty"><Target size={26} /><p>{text}</p>{action}</div>
+}
+
+function MonthCalendar({ state, today, update, open }: {
+  state: State; today: string; update: (change: (state: State) => State) => void; open: (entry: CalendarEntry) => void
+}) {
+  const [month, setMonth] = useState(today.slice(0, 7))
+  const [selected, setSelected] = useState(today)
+  const days = Array.from({ length: 31 }, (_, index) => dateKey(addDays(parseDate(month + '-01'), index)))
+    .filter(date => date.startsWith(month))
+  const entries = calendarEntries(state, weekKey(parseDate(selected))).filter(entry => entry.date === selected)
+  return <section>
+    <label className="mission-form">Mes<input type="month" value={month} onChange={event => {
+      if (!event.target.value) return
+      setMonth(event.target.value)
+      setSelected(event.target.value + '-01')
+    }} /></label>
+    <div className="habit-days">{days.map(day => <button key={day} className="button secondary"
+      aria-pressed={selected === day} onClick={() => setSelected(day)}>{parseDate(day).getDate()}</button>)}</div>
+    <h2>{dateLabel(parseDate(selected), { dateStyle: 'long' })}</h2>
+    {entries.length ? entries.map(entry => <button key={entry.key} className={`calendar-entry source-${entry.system}`}
+      onClick={() => open(entry)}><span>{entry.title}</span><small>{systemLabels[entry.system]}</small></button>) :
+      <p className="editor-note">Sin actividades programadas.</p>}
+    {selected <= today && <details className="study-node"><summary>Registros de hábitos para esta fecha</summary>
+      <HabitsPanel key={selected} state={state} today={today} initialDate={selected} update={update} compact /></details>}
+  </section>
 }

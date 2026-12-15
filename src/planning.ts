@@ -74,18 +74,26 @@ const careSetting = z.object({
   title: z.string().min(1).max(100), reminder: time, status: z.enum(['active', 'paused', 'archived']),
 })
 
+const activityEntry = z.object({
+  id: text, missionId: text, title: text, stageId: text, stage: text,
+  week: date, period: date, frequency, xp, at: text, category: category.optional(),
+})
+
 export const backupSchema = z.object({
   version: z.literal(1),
   weeks: z.record(date, z.array(mission)),
-  activity: z.array(z.object({
-    id: text, missionId: text, title: text, stageId: text, stage: text,
-    week: date, period: date, frequency, xp, at: text, category: category.optional(),
-  })),
+  activity: z.array(activityEntry),
+  archivedActivity: z.array(activityEntry).optional(),
   routine: routine.optional(),
   tasks: z.array(task).optional(),
   academy: z.array(studyNode).optional(),
   records: z.array(record).optional(),
   content: z.array(text).optional(),
+  habitRecords: z.record(text, z.record(date, z.object({
+    status: z.enum(['done','missed','rest','unplanned','pending']), reason: text, note: text,
+  }))).optional(),
+  habitSchedules: z.record(text, z.array(z.number().int().min(0).max(6))).optional(),
+  xpLedger: z.record(text, z.object({ title: text, date, at: text, points: xp })).optional(),
   care: z.object({ morning: careSetting.optional(), afternoon: careSetting.optional() }).optional(),
   homeLabels: z.object({ development: text.optional(), fitness: text.optional(), leisure: text.optional(), recovery: text.optional() }).optional(),
   movementTypes: z.record(date, z.enum(['walking', 'gym', 'cycling', 'mobility', 'other'])).optional(),

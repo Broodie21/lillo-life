@@ -56,7 +56,7 @@ export default function CloudBackups({ getState, restore, confirm }: {
       void run(async () => {
         const { error } = await client.auth.signInWithOtp({
           email: email.trim(),
-          options: { shouldCreateUser: false, emailRedirectTo: new URL('/', location.origin).href },
+          options: { shouldCreateUser: true, emailRedirectTo: new URL('/', location.origin).href },
         })
         if (error) throw error
         setMessage('Revisa el correo y abre el enlace en este navegador.')

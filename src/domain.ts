@@ -1,3 +1,6 @@
+import type { HabitRecord } from './habits'
+import type { XpAward } from './experience'
+import { missionAwardKey } from './experience'
 import type { PlanningRecord, Routine, StudyNode, Task } from './planning'
 import { displayMission, isDailyMovement, isScheduledWalk, isSleepCheckbox } from './lifestyle'
 import type { MovementType, SleepData } from './lifestyle'
@@ -40,11 +43,15 @@ export type State = {
   version: 1
   weeks: Record<string, Mission[]>
   activity: Activity[]
+  archivedActivity?: Activity[]
   routine?: Routine
   tasks?: Task[]
   academy?: StudyNode[]
   records?: PlanningRecord[]
   content?: string[]
+  habitRecords?: Record<string, Record<string, HabitRecord>>
+  habitSchedules?: Record<string, number[]>
+  xpLedger?: Record<string, XpAward>
   movementTypes?: Record<string, MovementType>
   sleep?: SleepData
   care?: Partial<Record<CareSlot, CareSetting>>
@@ -199,7 +206,7 @@ export function toggleStage(state: State, mission: Mission, stage: Stage, index:
       mission.frequency === 'scheduled' && entry.xp > 0 && isOccurrence(entry, mission, week, period)
         ? { ...entry, xp: 0 }
         : entry)
-    return { ...state, activity }
+    return { ...state, activity, archivedActivity: [...(state.archivedActivity ?? []), existing] }
   }
   const routine = state.routine ?? { overrides: {}, revisions: {}, templates: [] }
   const key = occurrenceKey(mission.id, period)
@@ -208,7 +215,8 @@ export function toggleStage(state: State, mission: Mission, stage: Stage, index:
     item.id === stage.id || occurrence.some(entry => entry.stageId === item.id))
   const alreadyRewardedWalk = isDailyMovement(mission) && state.activity.some(entry =>
     entry.period === period && isScheduledWalk({ id: entry.missionId, title: entry.title }) && entry.xp > 0)
-  const xp = mission.category === 'leisure' || alreadyRewardedWalk ? 0 : mission.frequency === 'scheduled'
+  const rewarded = !!state.xpLedger?.[missionAwardKey(mission.id, period, mission.frequency, stage.id)]
+  const xp = mission.category === 'leisure' || alreadyRewardedWalk || rewarded ? 0 : mission.frequency === 'scheduled'
     ? (completesOccurrence && !occurrence.some(entry => entry.xp > 0) ? mission.xp : 0)
     : stageXp(mission, index)
   return { ...state, routine: { ...routine, instances }, activity: [...state.activity, {

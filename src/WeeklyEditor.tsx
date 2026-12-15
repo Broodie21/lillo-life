@@ -80,13 +80,15 @@ export default function WeeklyEditor({ state, today, calendarWeek, target, clear
   const futureWeek = dateKey(addDays(parseDate(currentWeek), 7))
   const [scope, setScope] = useState<'recurring' | 'week'>(target ? 'week' : 'recurring')
   const [selectedWeek, setSelectedWeek] = useState(calendarWeek < currentWeek ? currentWeek : calendarWeek)
+  const [dayOnly, setDayOnly] = useState(false)
+  const [duplicateTarget, setDuplicateTarget] = useState('')
   const [restore, setRestore] = useState(false)
   const [preview, setPreview] = useState(futureWeek)
   const weekMode = scope === 'week'
-  const scopeStart = weekMode ? selectedWeek < today ? today : selectedWeek : futureWeek
-  const scopeEnd = weekMode ? dateKey(addDays(parseDate(selectedWeek), 6)) : undefined
   const firstDate = dayOfWeek(preview, weekday)
   const selectedDate = weekMode ? dayOfWeek(selectedWeek, weekday) : firstDate < preview ? dateKey(addDays(parseDate(firstDate), 7)) : firstDate
+  const scopeStart = weekMode ? dayOnly ? selectedDate : selectedWeek < today ? today : selectedWeek : futureWeek
+  const scopeEnd = weekMode ? dayOnly ? selectedDate : dateKey(addDays(parseDate(selectedWeek), 6)) : undefined
   const locked = weekMode && selectedDate < today
   const routine = state.routine ?? freshRoutine()
   const copy = weekMode ? undefined : routine.templates.find(item => item.id === saved)
@@ -179,7 +181,7 @@ export default function WeeklyEditor({ state, today, calendarWeek, target, clear
     </div>
     {weekMode ? <div className="filters"><label>Semana del calendario<input aria-label="Semana del calendario" type="date" min={currentWeek} value={selectedWeek}
       onChange={event => { if (event.target.value >= currentWeek) setSelectedWeek(weekKey(parseDate(event.target.value))) }} /></label>
-      <p>Los cambios solo se aplican a esta semana.</p></div> :
+      <label className="stage"><input type="checkbox" checked={dayOnly} onChange={event => setDayOnly(event.target.checked)} /> Solo el día seleccionado</label></div> :
       <p className="editor-note">{copy?.title ?? 'Los cambios se aplican desde la próxima semana o la fecha que elijas.'}</p>}
     {locked && <p className="editor-note">El plan de los días anteriores se conserva.</p>}
     <div className="week-days template-days" aria-label="Días de la plantilla">
@@ -189,10 +191,26 @@ export default function WeeklyEditor({ state, today, calendarWeek, target, clear
     <section><div className="section-heading"><h2>{weekdays[weekday]}{routine.dayLabels?.[weekday] && ' · ' + routine.dayLabels[weekday]}</h2><button className="button primary" disabled={locked} onClick={() => create()}><Plus size={17} /> Añadir actividad</button></div>
       {rows.length ? <div className="mission-list">{rows.map((row, index) => showRow(row, index))}</div> : <p className="empty">Sin actividades para este día.</p>}
     </section>
-    <details className="study-node template-extra"><summary>Actividades flexibles de la semana</summary>
+    {!weekMode && !copy && <details className="study-node template-extra"><summary>Duplicar actividades a otro día</summary>
+      <form className="mission-form" onSubmit={event => {
+        event.preventDefault()
+        if (!duplicateTarget) return
+        const destination = Number(duplicateTarget)
+        const activities = rows.flatMap(row => row.mission?.frequency === 'scheduled'
+          ? [{ ...cloneMission(row.mission), weekdays: [destination] }] : [])
+        update(previous => activities.reduce((next, mission) => reviseMission(next, scopeStart, mission.id, mission), previous))
+        setWeekday(destination)
+        setDuplicateTarget('')
+        notify(activities.length ? 'Actividades duplicadas.' : 'Este día no tiene actividades programadas para duplicar.')
+      }}>
+        <label>Día de destino<select required value={duplicateTarget} onChange={event => setDuplicateTarget(event.target.value)}>
+          <option value="">Elegir día</option>{weekdays.map((label, index) => index !== weekday && <option key={label} value={index}>{label}</option>)}
+        </select></label><button className="button secondary">Duplicar día</button>
+      </form></details>}
+    {!(weekMode && dayOnly) && <details className="study-node template-extra"><summary>Actividades flexibles de la semana</summary>
       <div className="mission-list">{flexible.map(mission => showRow({ ...mission, key: mission.id, mission }))}</div>
       <div className="actions"><button className="button secondary" disabled={locked} onClick={() => create('weekly')}><Plus size={16} /> Añadir actividad flexible</button></div>
-    </details>
+    </details>}
     {!weekMode && <details className="study-node template-extra"><summary>Copias y restauración de la plantilla</summary>
       <div className="filters">
         <label>Plantilla<select value={saved} onChange={event => setSaved(event.target.value)}>

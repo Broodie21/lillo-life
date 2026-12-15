@@ -107,3 +107,17 @@
 .home-section .calendar-entry { min-width: 0; }
 .home-section .calendar-entry strong { overflow-wrap: anywhere; }
 .home-add-habit { margin-top: 10px; }
+.habit-category { margin-block: 16px; }
+.habit-category h3, .habit-card h4 { color: var(--lavender); font-weight: 800; margin-bottom: 6px; }
+.habit-card p, .habit-history { color: var(--muted); font-size: .9rem; }
+.habit-days { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
+.habit-day { padding: 4px 8px; border: 1px solid #694e82; border-radius: 7px; }
+.habit-done { background: #263952; color: var(--blue); }
+.habit-missed { color: #ffc1cb; }
+.habit-rest { color: var(--lavender); }
+.habit-history li { margin-block: 4px; }
+.mission-passed { position: fixed; z-index: 20; inset: 20% 0 auto; text-align: center; pointer-events: none;
+  padding: 14px; background: #201232ec; color: var(--pink); font-size: clamp(1.7rem, 8vw, 4rem); font-weight: 900;
+  animation: mission-reveal .25s ease-out both; }
+@keyframes mission-reveal { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .mission-passed { animation: none; } }
